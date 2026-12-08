@@ -8,7 +8,7 @@ import math
 import time
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from database.inbox import InboxFull
 
@@ -183,7 +183,22 @@ async def receive(request: Request):
                     statuses.append(
                         {k: status[k] for k in ("id", "status", "timestamp")}
                     )
-        await request.app.state.inbox.enqueue(messages, statuses)
+        inbox = request.app.state.inbox
+        if hasattr(inbox, "enqueue_batch"):
+            batch_result = await inbox.enqueue_batch(messages, statuses)
+            inserted = batch_result["inserted"]
+            rate_limited = batch_result["rate_limited"]
+        else:
+            inserted = await inbox.enqueue(messages, statuses)
+            rate_limited = 0
+        if messages and rate_limited > 0 and inserted == 0 and not statuses:
+            logger.warning(
+                "Webhook messages rate-limited (count=%d)", rate_limited
+            )
+            return JSONResponse(
+                status_code=429,
+                content={"status": "rate_limited", "rate_limited": rate_limited},
+            )
     except (ValueError, TypeError, AttributeError, KeyError):
         raise HTTPException(400, "Malformed webhook payload") from None
     except InboxFull:

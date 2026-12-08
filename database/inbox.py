@@ -1,6 +1,7 @@
 """Single-host inbox: fenced claims, conservative recovery, explicit connections."""
 
 import asyncio
+from collections import deque
 import hashlib
 import json
 import sqlite3
@@ -8,6 +9,14 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+
+_DELIVERY_RANK = {
+    "accepted": 0,
+    "sent": 1,
+    "failed": 2,
+    "delivered": 3,
+    "read": 4,
+}
 
 
 class InboxFull(RuntimeError):
@@ -19,12 +28,23 @@ class LostLease(RuntimeError):
 
 
 class Inbox:
-    def __init__(self, path, max_pending=1000, lease_seconds=300):
+    def __init__(
+        self,
+        path,
+        max_pending=1000,
+        lease_seconds=300,
+        *,
+        rate_limit_max=60,
+        rate_limit_window=60.0,
+    ):
         self.path, self.max_pending, self.lease_seconds = (
             path,
             max_pending,
             lease_seconds,
         )
+        self.rate_limit_max = rate_limit_max
+        self.rate_limit_window = rate_limit_window
+        self._sender_windows: dict[str, deque[float]] = {}
 
     @contextmanager
     def _connection(self):
@@ -111,28 +131,63 @@ class Inbox:
         state = next(
             (v for v in ("read", "delivered", "failed", "sent") if v in events), None
         )
-        if state:
+        if not state:
+            return
+        row = db.execute(
+            "SELECT state FROM outbound WHERE provider_id=?", (provider_id,)
+        ).fetchone()
+        if row is None:
+            return
+        if _DELIVERY_RANK.get(state, -1) > _DELIVERY_RANK.get(row["state"], -1):
             db.execute(
                 "UPDATE outbound SET state=?,updated=? WHERE provider_id=?",
                 (state, time.time(), provider_id),
             )
 
-    async def enqueue(self, messages, statuses=None):
+    def _prune_window(self, sender: str, now: float) -> deque[float]:
+        window = self._sender_windows.setdefault(sender, deque())
+        cutoff = now - self.rate_limit_window
+        while window and window[0] <= cutoff:
+            window.popleft()
+        return window
+
+    async def enqueue_batch(self, messages, statuses=None):
         def operation():
             with self._connection() as db:
                 db.execute("BEGIN IMMEDIATE")
                 pending = db.execute(
-                    "SELECT count(*) FROM inbox WHERE status!='done'"
+                    "SELECT count(*) FROM inbox WHERE status NOT IN ('done', 'rate_limited')"
                 ).fetchone()[0]
                 inserted = 0
+                rate_limited = 0
+                pending_window_adds: list[tuple[str, float]] = []
                 for message in messages:
                     if db.execute(
                         "SELECT 1 FROM inbox WHERE id=?", (message["id"],)
                     ).fetchone():
                         continue
+                    now = time.time()
+                    sender = message.get("from") or "internal:" + message["id"]
+                    if self.rate_limit_max > 0 and self.rate_limit_window > 0:
+                        window = self._prune_window(sender, now)
+                        prior_in_batch = sum(
+                            1 for s, _ in pending_window_adds if s == sender
+                        )
+                        if len(window) + prior_in_batch >= self.rate_limit_max:
+                            db.execute(
+                                "INSERT INTO inbox(id,payload,status,created,updated,sender,last_error) VALUES(?,?,'rate_limited',?,?,?,'rate_limit_exceeded')",
+                                (
+                                    message["id"],
+                                    json.dumps(message),
+                                    now,
+                                    now,
+                                    sender,
+                                ),
+                            )
+                            rate_limited += 1
+                            continue
                     if pending + inserted >= self.max_pending:
                         raise InboxFull("Queue full")
-                    now = time.time()
                     db.execute(
                         "INSERT INTO inbox(id,payload,status,created,updated,sender) VALUES(?,?,'pending',?,?,?)",
                         (
@@ -140,9 +195,10 @@ class Inbox:
                             json.dumps(message),
                             now,
                             now,
-                            message.get("from") or "internal:" + message["id"],
+                            sender,
                         ),
                     )
+                    pending_window_adds.append((sender, now))
                     inserted += 1
                 for event in statuses or []:
                     identity = hashlib.sha256(
@@ -159,9 +215,15 @@ class Inbox:
                         ),
                     )
                     self.reconcile(db, event["id"])
-                return inserted
+                for sender, ts in pending_window_adds:
+                    self._prune_window(sender, ts).append(ts)
+                return {"inserted": inserted, "rate_limited": rate_limited}
 
         return await asyncio.to_thread(operation)
+
+    async def enqueue(self, messages, statuses=None):
+        result = await self.enqueue_batch(messages, statuses)
+        return result["inserted"]
 
     async def claim(self):
         def operation():
@@ -306,7 +368,7 @@ class Inbox:
                 db.execute("BEGIN IMMEDIATE")
                 now = time.time()
                 pending = db.execute(
-                    "SELECT count(*) FROM inbox WHERE status!='done'"
+                    "SELECT count(*) FROM inbox WHERE status NOT IN ('done', 'rate_limited')"
                 ).fetchone()[0]
                 for row in db.execute(
                     "SELECT * FROM reminders WHERE state='pending' AND due<=? ORDER BY due",

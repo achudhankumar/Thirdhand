@@ -272,41 +272,100 @@ def _sanitize_language_reply(text: str, lang: str) -> str:
     return text.strip()
 
 
+_TANGLISH_PATTERN = re.compile(
+    r"\b(?:bro|anna|akka|thambi|machan|machi|sollu|sollunga|venum|vendam|"
+    r"irukku|iruka|irukka|epdi|eppadi|enga|inge|anga|idhu|adhu|ennoda|unga|"
+    r"ungalukku|pannu|pannunga|podu|podunga|kudu|kudunga|paaru|paarunga|"
+    r"saapadu|sapadu|kadai|kadaigal|naan|namma|romba|konjam|illai|illa|"
+    r"aamam|kandippa|theriyum|theriyala|poganum|varanum|thaa|thanga|paal|"
+    r"saptiya|vandha|poitu|inga|anga|enaku|enakku|unaku|unakku|neenga)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_history(history: list[dict] | None, limit: int = 20) -> list[dict[str, str]]:
+    """Sanitize and bound per-user memory history for multi-turn LLM calls."""
+    if not history:
+        return []
+    cleaned: list[dict[str, str]] = []
+    for item in history[-limit:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role in {"user", "assistant", "system"} and isinstance(content, str) and content.strip():
+            cleaned.append({"role": role, "content": content.strip()})
+    return cleaned
+
+
+def _format_ai_unavailable_reply(lang: str, is_rate_limited: bool = False) -> str:
+    """Return an honest, language-matched failure message when AI providers are down or rate-limited."""
+    norm = (lang or "english").lower()
+    if norm == "tamil":
+        if is_rate_limited:
+            return (
+                "⚠️ *AI சேவை தற்போது அதிக பயன்பாட்டில் உள்ளது (Rate Limited).*\n"
+                "சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும். தவறான பதில் எதுவும் உருவாக்கப்படவில்லை."
+            )
+        return (
+            "⚠️ *AI சேவை தற்போது கிடைக்கவில்லை.*\n"
+            "பதில் உருவாக்க முடியவில்லை. சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்."
+        )
+    if norm == "tanglish":
+        if is_rate_limited:
+            return (
+                "⚠️ *AI service ippo busy-aa irukku (Rate Limited), bro.*\n"
+                "Konjam neram kazhichu try pannunga. Fake reply edhuvum anuppala."
+            )
+        return (
+            "⚠️ *AI service ippo unavailable-aa irukku, bro.*\n"
+            "Reply generate panna mudiyala. Konjam neram kazhichu try pannunga."
+        )
+    if is_rate_limited:
+        return (
+            "⚠️ *AI service is temporarily rate-limited.*\n"
+            "Please try again in a moment. No response was fabricated."
+        )
+    return (
+        "⚠️ *AI service is currently unavailable.*\n"
+        "Could not generate a response right now. Please try again shortly."
+    )
+
+
 def detect_user_input_mode(text: str, base_language: str) -> dict[str, str]:
     """Detect whether user typed in native script or English alphabet (Tanglish/Manglish/Hinglish)."""
-    import re
-
-    base = base_language.lower()
+    base = (base_language or "english").lower()
     has_tamil = bool(re.search(r"[\u0B80-\u0BFF]", text))
     has_malayalam = bool(re.search(r"[\u0D00-\u0D7F]", text))
     has_telugu = bool(re.search(r"[\u0C00-\u0C7F]", text))
     has_kannada = bool(re.search(r"[\u0C80-\u0CFF]", text))
     has_devanagari = bool(re.search(r"[\u0900-\u097F]", text))
+    has_tanglish = bool(_TANGLISH_PATTERN.search(text or ""))
 
-    if base in {"tamil", "tanglish"}:
-        if has_tamil:
-            return {
-                "script_mode": "tamil_native",
-                "clean_lang": "tamil",
-                "instruction": (
-                    "CRITICAL PERSONA: User typed in Tamil script (தமிழ்). Reply in warm, natural spoken-register Tamil (இயல்பான பேச்சுத் தமிழ் நடை, எ.கா: 'கண்டிப்பா ப்ரோ! இதோ உங்களுக்கான சூப்பர் இடங்கள்:'). "
-                    "Do NOT sound like a robotic bot or a stiff theoretical textbook. Keep sentences simple, friendly, and practical. English only for proper brand/shop names and URLs."
-                ),
-            }
-        else:
-            return {
-                "script_mode": "tanglish",
-                "clean_lang": "tanglish",
-                "instruction": (
-                    "CRITICAL PERSONA: User typed in English alphabet (Tanglish). Reply 100% like a friendly, smart, real human buddy on WhatsApp (NOT a robotic bot or theoretical textbook). "
-                    "Use natural, simple, modern conversational Tanglish as spoken in Tamil Nadu "
-                    "(e.g., 'Kandippa bro! Romba simple-aa sollanum na...', 'Trichy-la budget-la sema taste food spots idho!', 'Paathutu sollunga bro!'). "
-                    "NEVER give boring theoretical essays or stiff textbook lectures. Keep sentences punchy, everyday simple, and practical. "
-                    "NEVER output Tamil script (தமிழ்), Hindi/Devanagari, or Bengali characters in this Tanglish reply!"
-                ),
-            }
+    if has_tamil:
+        return {
+            "script_mode": "tamil_native",
+            "clean_lang": "tamil",
+            "instruction": (
+                "CRITICAL PERSONA: User typed in Tamil script (தமிழ்). Reply in warm, natural spoken-register Tamil (இயல்பான பேச்சுத் தமிழ் நடை, எ.கா: 'கண்டிப்பா ப்ரோ! இதோ உங்களுக்கான சூப்பர் இடங்கள்:'). "
+                "Do NOT sound like a robotic bot or a stiff theoretical textbook. Keep sentences simple, friendly, and practical. English only for proper brand/shop names and URLs."
+            ),
+        }
 
-    if base == "malayalam":
+    if base in {"tamil", "tanglish"} or has_tanglish:
+        return {
+            "script_mode": "tanglish",
+            "clean_lang": "tanglish",
+            "instruction": (
+                "CRITICAL PERSONA: User typed in English alphabet (Tanglish). Reply 100% like a friendly, smart, real human buddy on WhatsApp (NOT a robotic bot or theoretical textbook). "
+                "Use natural, simple, modern conversational Tanglish as spoken in Tamil Nadu "
+                "(e.g., 'Kandippa bro! Romba simple-aa sollanum na...', 'Trichy-la budget-la sema taste food spots idho!', 'Paathutu sollunga bro!'). "
+                "NEVER give boring theoretical essays or stiff textbook lectures. Keep sentences punchy, everyday simple, and practical. "
+                "NEVER output Tamil script (தமிழ்), Hindi/Devanagari, or Bengali characters in this Tanglish reply!"
+            ),
+        }
+
+    if has_malayalam or base == "malayalam":
         if has_malayalam:
             return {
                 "script_mode": "malayalam_native",
@@ -320,7 +379,7 @@ def detect_user_input_mode(text: str, base_language: str) -> dict[str, str]:
                 "instruction": "User typed in English alphabet (Manglish). Reply in natural, friendly Manglish. Do not output Malayalam script characters.",
             }
 
-    if base == "hindi":
+    if has_devanagari or base == "hindi":
         if has_devanagari:
             return {
                 "script_mode": "hindi_native",
@@ -334,7 +393,7 @@ def detect_user_input_mode(text: str, base_language: str) -> dict[str, str]:
                 "instruction": "User typed in English alphabet (Hinglish). Reply in conversational, polite Hinglish.",
             }
 
-    if base == "telugu":
+    if has_telugu or base == "telugu":
         if has_telugu:
             return {
                 "script_mode": "telugu_native",
@@ -348,7 +407,7 @@ def detect_user_input_mode(text: str, base_language: str) -> dict[str, str]:
                 "instruction": "User typed in English alphabet. Reply in natural Telugu words in English letters.",
             }
 
-    if base == "kannada":
+    if has_kannada or base == "kannada":
         if has_kannada:
             return {
                 "script_mode": "kannada_native",
@@ -793,7 +852,7 @@ class LLMOrchestrator:
                 "AI service is not configured; no live result is available"
             )
         session = await self.memory.get_session(user_id)
-        history = await self.memory.get_history(user_id)
+        history = _normalize_history(await self.memory.get_history(user_id))
         confirmed = (
             command in {"confirm checkout", "checkout confirm", "checkout உறுதி"}
             and session.booking is not None
@@ -810,6 +869,14 @@ class LLMOrchestrator:
         }
         user_lang = str(session.profile.get("language") or "english")
         mode_info = detect_user_input_mode(text, user_lang)
+        detected_lang = mode_info.get("clean_lang", "english")
+        if detected_lang != user_lang.lower() and (
+            not session.profile.get("language") or detected_lang in {"tamil", "tanglish", "malayalam", "hindi", "telugu", "kannada"}
+        ):
+            session.profile["language"] = detected_lang
+            await self.memory.change_profile(
+                user_id, lambda p, _lang=detected_lang: p.update(language=_lang)
+            )
         context["active_reply_style"] = mode_info["script_mode"]
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -828,14 +895,23 @@ class LLMOrchestrator:
         await self.memory.append_message(user_id, "user", text)
         last_local_formatted = None
         for iteration in range(5):
-            result = await self.client.chat.completions.create(
-                model=self.settings.openai_chat_model,
-                messages=messages,
-                tools=tool_schemas(),
-                tool_choice="auto",
-                parallel_tool_calls=False,
-                max_tokens=1500,
-            )
+            try:
+                result = await self.client.chat.completions.create(
+                    model=self.settings.openai_chat_model,
+                    messages=messages,
+                    tools=tool_schemas(),
+                    tool_choice="auto",
+                    parallel_tool_calls=False,
+                    max_tokens=1500,
+                )
+            except UpstreamError:
+                raise
+            except Exception as exc:
+                status_code = getattr(exc, "status_code", None)
+                logger.warning("AI provider call failed (%s, status=%s)", type(exc).__name__, status_code)
+                raise UpstreamError(
+                    f"AI provider unavailable ({status_code or type(exc).__name__}): {exc}"
+                ) from exc
             message = result.choices[0].message
             if not message.tool_calls:
                 answer = (message.content or "").strip()
@@ -1941,12 +2017,28 @@ class LLMOrchestrator:
         except BookingUncertain:
             raise
         except Exception as exc:
-            logger.warning("AI reply unavailable (%s)", type(exc).__name__)
-            scoped = await generate_pincode_scoped_reply(
-                session, user_id, text, self.memory
+            logger.warning("AI reply unavailable (%s: %s)", type(exc).__name__, exc)
+            base_lang = str(session.profile.get("language") or "english")
+            detected_lang = detect_user_input_mode(text, base_lang).get("clean_lang", "english")
+            err_str = str(exc).lower()
+            is_rate_limited = (
+                getattr(exc, "status_code", None) == 429
+                or "429" in err_str
+                or "rate limit" in err_str
+                or "rate-limit" in err_str
+                or "quota" in err_str
             )
-            answer = scoped["text"]
+            answer = _format_ai_unavailable_reply(detected_lang, is_rate_limited=is_rate_limited)
             await self.memory.append_message(user_id, "assistant", answer)
+            return {
+                "status": "failed",
+                "evidence": None,
+                "provider_reference": None,
+                "error": type(exc).__name__,
+                "reply": answer,
+                "buttons": [],
+                "profile": (await self.memory.get_session(user_id)).profile,
+            }
         return {
             "reply": answer,
             "buttons": [],

@@ -1,10 +1,12 @@
 """Async Astra memory with bounded history and optimistic concurrency control."""
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import logging
 import random
+import sqlite3
 import time
 from collections.abc import Callable
 from typing import Any, Literal
@@ -12,6 +14,7 @@ from typing import Any, Literal
 from astrapy import DataAPIClient
 from astrapy.exceptions import DataAPIErrorDescriptor, DataAPIResponseException
 from astrapy.info import CollectionDefinition
+from pydantic import ValidationError
 
 from config import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from config.settings import Settings
@@ -43,6 +46,22 @@ class MemoryUnavailable(MemoryErrorBase):
 
 class RevisionConflict(MemoryErrorBase):
     """Another worker changed the session; reload before proceeding."""
+
+
+def normalize_user_id(user_id: str) -> str:
+    """Normalize sender IDs so equivalent WhatsApp/phone formats map to one isolated key."""
+    if not isinstance(user_id, str):
+        raise ValueError("A non-empty string user identifier is required")
+    cleaned = user_id.strip()
+    if cleaned.casefold().startswith("whatsapp:"):
+        cleaned = cleaned[9:].strip()
+    if cleaned.startswith("+") and cleaned[1:].isdigit():
+        cleaned = cleaned[1:]
+    if not cleaned or len(cleaned) > 256:
+        raise ValueError(
+            "A non-empty user identifier of at most 256 characters is required"
+        )
+    return cleaned
 
 
 class ChatMessage(BaseModel):
@@ -159,14 +178,13 @@ class AstraMemory:
                     "Unable to initialize Astra session storage"
                 ) from exc
 
+    _normalize_user_id = staticmethod(normalize_user_id)
+
     def _key(self, user_id: str) -> str:
-        if not user_id.strip() or len(user_id) > 256:
-            raise ValueError(
-                "A non-empty user identifier of at most 256 characters is required"
-            )
+        normalized = normalize_user_id(user_id)
         return hmac.new(
             self.settings.session_hash_key.get_secret_value().encode("utf-8"),
-            user_id.encode("utf-8"),
+            normalized.encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()
 
@@ -194,6 +212,9 @@ class AstraMemory:
             if session.expires_at <= time.time():
                 return Session(revision=session.revision), True
             return session, True
+        except ValidationError as exc:
+            logger.error("Corrupted session document")
+            raise MemoryUnavailable("Unable to validate session document") from exc
         except DataAPIResponseException as exc:
             logger.error("Astra read rejected")
             raise MemoryUnavailable("Unable to read session") from exc
@@ -203,14 +224,39 @@ class AstraMemory:
         session, _ = await self._read(self._key(user_id))
         return session
 
-    async def get_history(self, user_id: str) -> list[dict[str, str]]:
+    async def get_history(
+        self, user_id: str, limit: int | None = None
+    ) -> list[dict[str, str]]:
+        """Return bounded multi-turn chat history for a single user."""
+        if limit is not None and limit < 0:
+            raise ValueError("limit must be non-negative")
         session = await self.get_session(user_id)
+        if limit == 0:
+            return []
+        messages = session.history[-limit:] if limit is not None else session.history
         return [
             {"role": message.role, "content": message.content}
-            for message in session.history
+            for message in messages
         ]
 
-    async def _save(self, key: str, session: Session, exists: bool) -> bool:
+    async def get_language(self, user_id: str) -> str | None:
+        """Return the user's persisted language preference, if set."""
+        session = await self.get_session(user_id)
+        lang = session.profile.get("language")
+        if isinstance(lang, str) and lang.strip():
+            return lang.strip().lower()
+        return None
+
+    async def set_language(self, user_id: str, language: str) -> Session:
+        """Persist a user's language preference atomically in their isolated profile."""
+        if not isinstance(language, str) or not language.strip() or len(language.strip()) > 64:
+            raise ValueError("A valid language string is required")
+        normalized_lang = language.strip().lower()
+        return await self.change_profile(
+            user_id, lambda p: p.update(language=normalized_lang)
+        )
+
+    async def _save(self, key: str, session: Session, exists: bool) -> Session | None:
         previous_revision = session.revision
         now = time.time()
         updated = session.model_copy(
@@ -226,13 +272,13 @@ class AstraMemory:
                 result = await self._call(
                     "replace_one", {"_id": key, "revision": previous_revision}, document
                 )
-                return result.matched_count == 1
+                return updated if result.matched_count == 1 else None
             await self._call("insert_one", document)
-            return True
+            return updated
         except DataAPIResponseException as exc:
             codes = {error.error_code for error in exc.error_descriptors}
-            if not exists and codes == {"DOCUMENT_ALREADY_EXISTS"}:
-                return False
+            if not exists and "DOCUMENT_ALREADY_EXISTS" in codes:
+                return None
             logger.error("Astra write rejected")
             raise MemoryUnavailable("Unable to save session") from exc
 
@@ -245,17 +291,15 @@ class AstraMemory:
         key = self._key(user_id)
         for attempt in range(self.settings.database_conflict_retries):
             session, exists = await self._read(key)
-            if expected_revision is not None and session.revision != expected_revision:
+            current_revision = session.revision
+            if expected_revision is not None and current_revision != expected_revision:
                 raise RevisionConflict("Session changed; reload before updating")
             change(session)
+            session.revision = current_revision
             session = Session.model_validate(session.model_dump())
-            if await self._save(key, session, exists):
-                session.revision += 1
-                session.updated_at = time.time()
-                session.expires_at = (
-                    session.updated_at + self.settings.session_ttl_seconds
-                )
-                return session
+            saved = await self._save(key, session, exists)
+            if saved is not None:
+                return saved
             if expected_revision is not None:
                 raise RevisionConflict("Concurrent update; reload before updating")
             await asyncio.sleep(random.uniform(0.005, 0.025) * (2**attempt))
@@ -337,8 +381,10 @@ class AstraMemory:
             raise MemoryUnavailable("Unable to delete session") from exc
 
     async def update_profile(self, user_id: str, profile: dict[str, Any]) -> Session:
+        snapshot = copy.deepcopy(dict(profile))
+
         def change(session: Session) -> None:
-            session.profile = dict(profile)
+            session.profile = copy.deepcopy(snapshot)
 
         return await self._mutate(user_id, change)
 
@@ -367,6 +413,9 @@ class AstraMemory:
         return await self._mutate(user_id, change)
 
     async def change_profile(self, user_id: str, change_profile) -> Session:
+        if not callable(change_profile):
+            raise TypeError("change_profile must be callable")
+
         def change(session: Session):
             change_profile(session.profile)
 
@@ -390,47 +439,58 @@ class LocalFileCollection:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.storage = Inbox(str(self.path) + ".sqlite3")
-        with self.storage._connection() as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY,payload TEXT NOT NULL)"
-            )
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS metadata (name TEXT PRIMARY KEY,value TEXT NOT NULL)"
-            )
-            if not db.execute(
-                "SELECT 1 FROM metadata WHERE name='legacy_import'"
-            ).fetchone():
-                documents = {}
-                if self.path.exists():
-                    try:
-                        if self.path.stat().st_size > 10485760:
-                            raise ValueError("Legacy file exceeds import limit")
-                        documents = json.loads(self.path.read_text(encoding="utf-8"))
-                        if not isinstance(documents, dict) or any(
-                            not isinstance(k, str) or not isinstance(v, dict)
-                            for k, v in documents.items()
-                        ):
-                            raise ValueError("Invalid legacy collection")
-                    except (ValueError, OSError) as exc:
-                        raise MemoryUnavailable(
-                            "Legacy session file needs repair; original retained"
-                        ) from exc
-                db.executemany(
-                    "INSERT INTO documents(id,payload) VALUES(?,?)",
-                    [(k, json.dumps(v)) for k, v in documents.items()],
+        try:
+            with self.storage._connection() as db:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY,payload TEXT NOT NULL)"
                 )
-                db.execute("INSERT INTO metadata VALUES('legacy_import','complete')")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS metadata (name TEXT PRIMARY KEY,value TEXT NOT NULL)"
+                )
+                if not db.execute(
+                    "SELECT 1 FROM metadata WHERE name='legacy_import'"
+                ).fetchone():
+                    documents = {}
+                    if self.path.exists():
+                        try:
+                            if self.path.stat().st_size > 10485760:
+                                raise ValueError("Legacy file exceeds import limit")
+                            documents = json.loads(self.path.read_text(encoding="utf-8"))
+                            if not isinstance(documents, dict) or any(
+                                not isinstance(k, str) or not isinstance(v, dict)
+                                for k, v in documents.items()
+                            ):
+                                raise ValueError("Invalid legacy collection")
+                        except (ValueError, OSError) as exc:
+                            raise MemoryUnavailable(
+                                "Legacy session file needs repair; original retained"
+                            ) from exc
+                    db.executemany(
+                        "INSERT INTO documents(id,payload) VALUES(?,?)",
+                        [
+                            (k, json.dumps(v, allow_nan=False))
+                            for k, v in documents.items()
+                        ],
+                    )
+                    db.execute("INSERT INTO metadata VALUES('legacy_import','complete')")
+        except sqlite3.Error as exc:
+            raise MemoryUnavailable("Unable to initialize local session storage") from exc
 
     async def find_one(self, query: dict) -> dict | None:
         import json
+
+        doc_id = query.get("_id") or query.get("phone_number")
+        if not isinstance(doc_id, str) or not doc_id:
+            return None
 
         def operation():
             with self.storage._connection() as db:
                 row = db.execute(
                     "SELECT payload FROM documents WHERE id=?",
-                    (query.get("_id") or query.get("phone_number"),),
+                    (doc_id,),
                 ).fetchone()
                 return json.loads(row[0]) if row else None
 
@@ -438,17 +498,18 @@ class LocalFileCollection:
 
     async def insert_one(self, document: dict) -> None:
         import json
-        import sqlite3
+
+        doc_id = document.get("_id") or document.get("phone_number")
+        if not isinstance(doc_id, str) or not doc_id:
+            raise ValueError("Document requires a non-empty string identifier")
+        serialized = json.dumps(document, allow_nan=False)
 
         def operation():
             with self.storage._connection() as db:
                 try:
                     db.execute(
                         "INSERT INTO documents VALUES(?,?)",
-                        (
-                            document.get("_id") or document.get("phone_number"),
-                            json.dumps(document),
-                        ),
+                        (doc_id, serialized),
                     )
                 except sqlite3.IntegrityError:
                     raise DataAPIResponseException(
@@ -472,22 +533,32 @@ class LocalFileCollection:
         import json
         from types import SimpleNamespace
 
+        doc_id = query.get("_id")
+        if not isinstance(doc_id, str) or not doc_id:
+            return SimpleNamespace(matched_count=0)
+        serialized = json.dumps(document, allow_nan=False)
+
         def operation():
             with self.storage._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
                 result = db.execute(
                     "UPDATE documents SET payload=? WHERE id=? AND json_extract(payload,'$.revision')=?",
-                    (json.dumps(document), query.get("_id"), query.get("revision")),
+                    (serialized, doc_id, query.get("revision")),
                 )
                 return SimpleNamespace(matched_count=result.rowcount)
 
         return await asyncio.to_thread(operation)
 
     async def delete_one(self, query: dict) -> None:
+        doc_id = query.get("_id") or query.get("phone_number")
+        if not isinstance(doc_id, str) or not doc_id:
+            return
+
         def operation():
             with self.storage._connection() as db:
                 db.execute(
                     "DELETE FROM documents WHERE id=?",
-                    (query.get("_id") or query.get("phone_number"),),
+                    (doc_id,),
                 )
 
         await asyncio.to_thread(operation)
@@ -513,9 +584,10 @@ class LocalFileCollection:
                     }
                 )
                 change(doc)
+                serialized = json.dumps(doc, allow_nan=False)
                 db.execute(
                     "INSERT INTO documents VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-                    (key, json.dumps(doc)),
+                    (key, serialized),
                 )
                 return doc
 
@@ -536,10 +608,12 @@ async def get_session(phone_number: str) -> dict[str, Any]:
     """Legacy functional API, now transactionally persisted without lost turns."""
     from datetime import datetime, timezone
 
+    normalized = normalize_user_id(phone_number)
+
     def change(doc):
         doc.setdefault("updated_at", datetime.now(timezone.utc).isoformat())
 
-    return await _get_playbook_collection().mutate_document(phone_number, change)
+    return await _get_playbook_collection().mutate_document(normalized, change)
 
 
 async def save_turn(
@@ -550,6 +624,8 @@ async def save_turn(
     slots: dict | None = None,
 ) -> dict[str, Any]:
     from datetime import datetime, timezone
+
+    normalized = normalize_user_id(phone_number)
 
     def change(doc):
         doc["history"] = (
@@ -565,4 +641,4 @@ async def save_turn(
             updated_at=datetime.now(timezone.utc).isoformat(),
         )
 
-    return await _get_playbook_collection().mutate_document(phone_number, change)
+    return await _get_playbook_collection().mutate_document(normalized, change)
