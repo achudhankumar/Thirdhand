@@ -1,3 +1,13 @@
+# Render deployment blueprint for Thirdhand AI.
+# IMPORTANT — Durable storage on Render:
+# - Render's `free` plan has an EPHEMERAL filesystem: local SQLite files in
+#   /app/data are wiped on every deploy, restart, or idle spin-down.
+# - To avoid silent data loss on `plan: free`, use DataStax Astra DB (free tier)
+#   for durable session/task/reminder storage (USE_LOCAL_MEMORY_FALLBACK="false"
+#   with ASTRA_DB_API_ENDPOINT and ASTRA_DB_APPLICATION_TOKEN).
+# - For durable SQLite inbox/state on Render, either upgrade to `plan: starter`
+#   and uncomment the `disk:` block below, or see `docs/STORAGE_AND_BACKUP.md`
+#   for external libSQL/Turso & backup options.
 services:
   - type: web
     name: thirdhand-ai-agent
@@ -5,12 +15,34 @@ services:
     dockerfilePath: Dockerfile
     plan: free
     region: oregon
-    healthCheckPath: /health
+    healthCheckPath: /ready
+    # Uncomment `disk:` when using a paid Render plan (e.g. `plan: starter`)
+    # so `/app/data/inbox.sqlite3` and local SQLite files persist across deploys:
+    # disk:
+    #   name: thirdhand-data
+    #   mountPath: /app/data
+    #   sizeGB: 1
     envVars:
       - key: ENVIRONMENT
-        value: development
+        value: production
+      - key: ENABLE_SIMULATOR
+        value: "false"
+      - key: DEMO_FALLBACK
+        value: "false"
+      - key: USE_LOCAL_MEMORY_FALLBACK
+        value: "false"
       - key: SESSION_HASH_KEY
         generateValue: true
+      - key: ASTRA_DB_API_ENDPOINT
+        sync: false
+      - key: ASTRA_DB_APPLICATION_TOKEN
+        sync: false
+      - key: ASTRA_DB_KEYSPACE
+        value: default_keyspace
+      - key: ASTRA_DB_COLLECTION
+        value: thirdhand_sessions
+      - key: INBOX_PATH
+        value: /app/data/inbox.sqlite3
       - key: META_ACCESS_TOKEN
         sync: false
       - key: META_PHONE_NUMBER_ID
@@ -19,15 +51,25 @@ services:
         sync: false
       - key: META_VERIFY_TOKEN
         sync: false
+      - key: META_API_VERSION
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: NVIDIA_API_KEY
         sync: false
-      - key: GEMINI_CHAT_MODEL
-        value: gemini-3.5-flash-lite
-      - key: USE_LOCAL_MEMORY_FALLBACK
-        value: "true"
       - key: OPENAI_API_KEY
         sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: GEMINI_CHAT_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        value: https://thirdhand-ai-agent.onrender.com/oauth/google/callback
       - key: PUBLIC_BASE_URL
         value: https://thirdhand-ai-agent.onrender.com

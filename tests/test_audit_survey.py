@@ -36,7 +36,7 @@ async def test_audit_log_interaction(tmp_path, monkeypatch):
     data = _load_data()
     assert len(data["interactions"]) == 2
     assert data["interactions"][1]["is_voice"] is True
-    assert data["interactions"][1]["raw_transcript"] == "Trichy-la nalla veg food enga bro kedaikum"
+    assert data["interactions"][1]["raw_transcript"] == "[REDACTED]"
 
 
 @pytest.mark.asyncio
@@ -107,7 +107,7 @@ async def test_survey_negative_and_feedback_capture(tmp_path, monkeypatch, setti
 
     data = _load_data()
     assert len(data["unresolved_issues"]) == 1
-    assert data["unresolved_issues"][0]["user_complaint"] == complaint
+    assert data["unresolved_issues"][0]["user_complaint"] == "[REDACTED]"
     assert data["unresolved_issues"][0]["is_voice"] is True
 
 

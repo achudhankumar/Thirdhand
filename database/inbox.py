@@ -45,6 +45,7 @@ class Inbox:
         self.rate_limit_max = rate_limit_max
         self.rate_limit_window = rate_limit_window
         self._sender_windows: dict[str, deque[float]] = {}
+        self._paused = False
 
     @contextmanager
     def _connection(self):
@@ -108,6 +109,13 @@ class Inbox:
                 db.execute(
                     "CREATE TABLE IF NOT EXISTS job_reviews (id INTEGER PRIMARY KEY,job_id TEXT NOT NULL,outcome TEXT NOT NULL,reason TEXT NOT NULL,created REAL NOT NULL)"
                 )
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS inbox_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL)"
+                )
+                row = db.execute(
+                    "SELECT value FROM inbox_state WHERE key='paused'"
+                ).fetchone()
+                self._paused = bool(row and row["value"] == "1")
                 db.execute("PRAGMA user_version=2")
 
         await asyncio.to_thread(operation)
@@ -238,6 +246,11 @@ class Inbox:
                     "UPDATE inbox SET status='review',last_error='lease_expired',updated=? WHERE status='processing' AND lease_until<=?",
                     (now, now),
                 )
+                state_row = db.execute(
+                    "SELECT value FROM inbox_state WHERE key='paused'"
+                ).fetchone()
+                if (state_row and state_row["value"] == "1") or self._paused:
+                    return None
                 row = db.execute(
                     "SELECT i.* FROM inbox i WHERE i.status='pending' AND NOT EXISTS (SELECT 1 FROM inbox other WHERE other.sender=i.sender AND other.status IN ('processing','review')) ORDER BY i.created,i.rowid LIMIT 1"
                 ).fetchone()
@@ -420,3 +433,131 @@ class Inbox:
                 )
 
         await asyncio.to_thread(operation)
+
+    async def pause(self) -> bool:
+        def operation():
+            with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "INSERT INTO inbox_state(key,value,updated) VALUES('paused','1',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value='1',updated=excluded.updated",
+                    (time.time(),),
+                )
+            self._paused = True
+            return True
+
+        return await asyncio.to_thread(operation)
+
+    async def resume(self) -> bool:
+        def operation():
+            with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "INSERT INTO inbox_state(key,value,updated) VALUES('paused','0',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value='0',updated=excluded.updated",
+                    (time.time(),),
+                )
+            self._paused = False
+            return False
+
+        return await asyncio.to_thread(operation)
+
+    async def is_paused(self) -> bool:
+        def operation():
+            with self._connection() as db:
+                row = db.execute(
+                    "SELECT value FROM inbox_state WHERE key='paused'"
+                ).fetchone()
+                if row is not None:
+                    self._paused = row["value"] == "1"
+                return self._paused
+
+        return await asyncio.to_thread(operation)
+
+    async def get_admin_status(self) -> dict:
+        def operation():
+            with self._connection() as db:
+                counts = dict(
+                    db.execute("SELECT status,count(*) FROM inbox GROUP BY status").fetchall()
+                )
+                row = db.execute(
+                    "SELECT value FROM inbox_state WHERE key='paused'"
+                ).fetchone()
+                paused = (row["value"] == "1") if row is not None else self._paused
+                pending_reminders = db.execute(
+                    "SELECT count(*) FROM reminders WHERE state IN ('pending','enqueued')"
+                ).fetchone()[0]
+                return {
+                    "paused": paused,
+                    "counts": counts,
+                    "total": sum(counts.values()),
+                    "pending_reminders": pending_reminders,
+                    "max_pending": self.max_pending,
+                }
+
+        return await asyncio.to_thread(operation)
+
+    async def delete_sender_items(self, sender_id: str) -> dict[str, int]:
+        raw = str(sender_id or "").strip()
+        if not raw:
+            return {"inbox": 0, "outbound": 0, "reminders": 0}
+        candidates = {raw}
+        stripped = raw.removeprefix("whatsapp:").strip()
+        if stripped:
+            candidates.add(stripped)
+            if stripped.startswith("+") and stripped[1:].isdigit():
+                candidates.add(stripped[1:])
+
+        def operation():
+            placeholders = ",".join("?" for _ in candidates)
+            params = tuple(candidates)
+            with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                cur_out = db.execute(
+                    f"DELETE FROM outbound WHERE recipient IN ({placeholders}) OR job_id IN (SELECT id FROM inbox WHERE sender IN ({placeholders}))",
+                    params + params,
+                )
+                cur_rem = db.execute(
+                    f"DELETE FROM reminders WHERE sender IN ({placeholders})",
+                    params,
+                )
+                cur_in = db.execute(
+                    f"DELETE FROM inbox WHERE sender IN ({placeholders})",
+                    params,
+                )
+            for candidate in candidates:
+                self._sender_windows.pop(candidate, None)
+            return {
+                "inbox": cur_in.rowcount,
+                "outbound": cur_out.rowcount,
+                "reminders": cur_rem.rowcount,
+            }
+
+        return await asyncio.to_thread(operation)
+
+    async def prune_completed(self, retention_days: int = 7, now: float | None = None) -> dict[str, int]:
+        instant = time.time() if now is None else now
+        cutoff = instant - max(0, int(retention_days)) * 86400
+
+        def operation():
+            with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                cur_in = db.execute(
+                    "DELETE FROM inbox WHERE status IN ('done','rate_limited') AND updated<?",
+                    (cutoff,),
+                )
+                cur_out = db.execute(
+                    "DELETE FROM outbound WHERE state IN ('accepted','sent','delivered','read') AND updated<?",
+                    (cutoff,),
+                )
+                cur_ev = db.execute(
+                    "DELETE FROM delivery_events WHERE received<?",
+                    (cutoff,),
+                )
+                return {
+                    "inbox": cur_in.rowcount,
+                    "outbound": cur_out.rowcount,
+                    "delivery_events": cur_ev.rowcount,
+                }
+
+        return await asyncio.to_thread(operation)

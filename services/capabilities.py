@@ -185,6 +185,20 @@ CAPABILITY_REGISTRY: dict[str, CapabilityEntry] = {
         requirement="GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, Google OAuth consent, and explicit user confirmation",
         module="services/integrations/gmail_drafts.py",
     ),
+    "privacy_controls": CapabilityEntry(
+        name="privacy_controls",
+        status=CapabilityStatus.REAL,
+        description="Exports user session/tasks/reminders and deletes user data across memory, inbox, and masked audit logs.",
+        requirement="Per-user session storage",
+        module="services/privacy.py",
+    ),
+    "admin_inbox_controls": CapabilityEntry(
+        name="admin_inbox_controls",
+        status=CapabilityStatus.REAL,
+        description="Allows configured owner/admin sender IDs to inspect non-PII inbox counts and pause/resume worker claiming.",
+        requirement="Configured admin/owner sender IDs",
+        module="database/inbox.py",
+    ),
     "search_nearby_places": CapabilityEntry(
         name="search_nearby_places",
         status=CapabilityStatus.PARTIAL,

@@ -12,4 +12,4 @@ Real AI/media/provider features require the respective real keys. Gemini chat al
 
 Commands include `London`, `trichy`, `time`, `task call home`, `tasks`, `done 1`, `calendar`, `cancel`, `stop`, `start` and `reset`. Live reminder delivery and merchant checkout are disabled in the simulator. Verified WhatsApp reminders must stay inside the original customer-service window.
 
-For production configuration, migrations, verification and rollback, read `README.md`, `PHASE1_IMPLEMENTATION_REPORT.md` and `docs/PHASE1_MIGRATIONS.md`. Production simulator routes are disabled. No deployment, Embedded Signup, Coexistence or Phase 2 work is included.
+For production configuration, migrations, storage/backups, verification and rollback, read `README.md`, `docs/STORAGE_AND_BACKUP.md`, `PHASE1_IMPLEMENTATION_REPORT.md` and `docs/PHASE1_MIGRATIONS.md`. Production simulator routes are disabled. No deployment, Embedded Signup, Coexistence or Phase 2 work is included.

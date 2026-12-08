@@ -1171,13 +1171,150 @@ class LLMOrchestrator:
             "profile": (await self.memory.get_session(user_id)).profile,
         }
 
+    def _is_admin_user(self, user_id: str) -> bool:
+        """Return True only if user_id matches a configured owner/admin sender ID."""
+        uid = str(user_id or "").strip()
+        if not uid:
+            return False
+        uid_digits = re.sub(r"\D", "", uid)
+        candidates: list[str] = []
+        for attr in ("admin_user_ids", "admin_phone_numbers", "owner_user_id", "admin_id"):
+            val = getattr(self.settings, attr, None)
+            if isinstance(val, str) and val.strip():
+                candidates.extend(p.strip() for p in re.split(r"[,\s;]+", val) if p.strip())
+            elif isinstance(val, (list, tuple, set)):
+                candidates.extend(str(p).strip() for p in val if str(p).strip())
+        for cand in candidates:
+            if uid == cand:
+                return True
+            cand_digits = re.sub(r"\D", "", cand)
+            if uid_digits and cand_digits and uid_digits == cand_digits:
+                return True
+        return False
+
+    async def _handle_privacy_or_admin_command(
+        self, user_id: str, text: str
+    ) -> dict[str, object] | None:
+        """Handle export/delete my data, start/stop opt-out, and admin inbox controls."""
+        command = text.strip().lower()
+        inbox = self.global_features.inbox
+
+        if command in {"export my data", "/export", "export data"}:
+            from services.privacy import export_user_data, format_export_summary
+
+            export_data = await export_user_data(user_id, self.memory, inbox=inbox)
+            summary = format_export_summary(export_data)
+            return {
+                "status": "success",
+                "evidence": f"exported_at:{export_data.get('exported_at')}",
+                "provider_reference": export_data.get("user_id_masked"),
+                "export": export_data,
+                "reply": summary,
+                "buttons": [],
+                "profile": (await self.memory.get_session(user_id)).profile,
+            }
+
+        if command in {"delete my data", "/delete_my_data"}:
+            from services.audit_logger import clear_awaiting_feedback
+            from services.privacy import delete_user_data
+
+            proof = await delete_user_data(user_id, self.memory, inbox=inbox)
+            clear_awaiting_feedback(user_id)
+            reply = (
+                "🗑️ *Your data has been deleted.*\n"
+                f"• Session erased: {proof['session_deleted']}\n"
+                f"• History messages deleted: {proof['history_deleted']}\n"
+                f"• Reminders deleted: {proof['reminders_deleted']}\n"
+                f"• Inbox items deleted: {proof['inbox_items_deleted']}"
+            )
+            return {
+                "status": "deleted",
+                "evidence": f"deleted_at:{proof['deleted_at']}",
+                "provider_reference": proof.get("user_id_masked"),
+                "deletion_proof": proof,
+                "reply": reply,
+                "buttons": [],
+                "profile": {},
+            }
+
+        if command in {"admin inbox status", "admin pause", "admin resume"}:
+            if not self._is_admin_user(user_id):
+                return {
+                    "status": "failed",
+                    "evidence": None,
+                    "provider_reference": None,
+                    "error": "unauthorized",
+                    "reply": "⛔ Unauthorized: admin commands are restricted to configured owner/admin accounts.",
+                    "buttons": [],
+                    "profile": (await self.memory.get_session(user_id)).profile,
+                }
+            if inbox is None:
+                return {
+                    "status": "failed",
+                    "evidence": None,
+                    "provider_reference": None,
+                    "error": "inbox_unavailable",
+                    "reply": "⚠️ Inbox store is not configured.",
+                    "buttons": [],
+                    "profile": (await self.memory.get_session(user_id)).profile,
+                }
+            if command == "admin pause":
+                await inbox.pause()
+                return {
+                    "status": "success",
+                    "evidence": "inbox_paused:true",
+                    "provider_reference": "inbox_state:paused",
+                    "paused": True,
+                    "reply": "⏸️ Inbox worker paused. Queued jobs will wait until resumed.",
+                    "buttons": [],
+                    "profile": (await self.memory.get_session(user_id)).profile,
+                }
+            if command == "admin resume":
+                await inbox.resume()
+                return {
+                    "status": "success",
+                    "evidence": "inbox_paused:false",
+                    "provider_reference": "inbox_state:resumed",
+                    "paused": False,
+                    "reply": "▶️ Inbox worker resumed.",
+                    "buttons": [],
+                    "profile": (await self.memory.get_session(user_id)).profile,
+                }
+            status_data = await inbox.get_admin_status()
+            counts = status_data.get("counts") or {}
+            counts_text = ", ".join(f"{k}={v}" for k, v in sorted(counts.items())) or "empty"
+            reply = (
+                "📊 *Inbox Admin Status*\n"
+                f"• Paused: {status_data.get('paused')}\n"
+                f"• Total queued rows: {status_data.get('total')}\n"
+                f"• Pending reminders: {status_data.get('pending_reminders')}\n"
+                f"• Counts: {counts_text}"
+            )
+            return {
+                "status": "success",
+                "evidence": f"inbox_total:{status_data.get('total')}",
+                "provider_reference": "inbox_admin_status",
+                "admin_status": status_data,
+                "reply": reply,
+                "buttons": [],
+                "profile": (await self.memory.get_session(user_id)).profile,
+            }
+
+        return None
+
     async def respond(self, user_id: str, text: str) -> str:
         command = text.strip().lower()
-        if command in {"reset", "/reset", "delete my data"}:
+        special = await self._handle_privacy_or_admin_command(user_id, text)
+        if special is not None:
+            return str(special["reply"])
+        if command in {"reset", "/reset"}:
             if self.global_features.inbox is not None:
                 await self.global_features.inbox.cancel_reminders(user_id)
             await self.memory.delete_session(user_id)
             return "Memory reset. How can I help?"
+        if command in {"start", "/start"}:
+            await self.memory.change_profile(user_id, lambda p: p.update(opt_out=False))
+            return "Replies and reminders resumed. How can I help?"
         if command in {
             "cancel",
             "stop",
@@ -1196,6 +1333,8 @@ class LLMOrchestrator:
                 )
                 return "Active booking cancelled. Replies and reminders stopped. Send start to resume."
             return "Active booking cancelled. Ask about trains, buses, flights, shopping, nearby places, movie tickets or food."
+        if (await self.memory.get_session(user_id)).profile.get("opt_out"):
+            return "Replies and reminders are stopped. Send start to resume."
         if not 1 <= len(text) <= 8000:
             raise ValueError("Message must contain 1 to 8000 characters")
         if self.client is None:
@@ -1551,6 +1690,10 @@ class LLMOrchestrator:
         text = text.strip()
         command = text.casefold()
 
+        special = await self._handle_privacy_or_admin_command(user_id, text)
+        if special is not None:
+            return special
+
         # 0. Clear Chat / Full Reset Command (Fresh start for all users & test cases)
         if command in {
             "clear",
@@ -1559,7 +1702,6 @@ class LLMOrchestrator:
             "/clear",
             "reset",
             "/reset",
-            "delete my data",
             "கிளியர்",
             "சாட் கிளியர்",
             "சாட்டை அழி",

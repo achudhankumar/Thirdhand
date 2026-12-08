@@ -2,6 +2,7 @@
 
 import asyncio
 import html
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -26,6 +27,34 @@ from services.tools.transit_tool import TransitTool
 from services.whatsapp_client import WhatsAppClient
 
 logger = logging.getLogger(__name__)
+
+
+class _JsonLogFormatter(logging.Formatter):
+    """Structured single-line JSON log formatter without secret/PII leakage."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info and record.exc_info[0] is not None:
+            payload["exception"] = record.exc_info[0].__name__
+        return json.dumps(payload, ensure_ascii=False)
+
+
+def configure_logging(level: str = "INFO") -> None:
+    """Configure structured JSON logging on the root logger."""
+    root = logging.getLogger()
+    root.setLevel(getattr(logging, str(level).upper(), logging.INFO))
+    handler = logging.StreamHandler()
+    handler.setFormatter(_JsonLogFormatter())
+    root.handlers.clear()
+    root.addHandler(handler)
+    # HTTP client logs can include private IDs in query strings.
+    for name in ("httpx", "httpcore", "httpx2", "httpcore2", "openai", "astrapy"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 async def _renew_lease(inbox, item, handler):
@@ -112,13 +141,7 @@ async def run_worker(app: FastAPI, stop: asyncio.Event) -> None:
 async def lifespan(app: FastAPI):
     settings = get_settings()
     settings.validate_startup()
-    logging.basicConfig(
-        level=settings.log_level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
-    # HTTP client logs can include private IDs in query strings.
-    for name in ("httpx", "httpcore", "httpx2", "httpcore2", "openai", "astrapy"):
-        logging.getLogger(name).setLevel(logging.WARNING)
+    configure_logging(settings.log_level)
     memory = AstraMemory(settings)
     await memory.initialize()
     inbox = Inbox(
@@ -176,21 +199,51 @@ app.include_router(router)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "agent": "Thirdhand"}
+    inbox = getattr(app.state, "inbox", None)
+    paused = False
+    if inbox is not None and hasattr(inbox, "is_paused"):
+        try:
+            paused = await inbox.is_paused()
+        except Exception:
+            paused = False
+    return {
+        "status": "ok",
+        "agent": "Thirdhand",
+        "live": True,
+        "paused": paused,
+    }
 
 
 @app.get("/ready")
 async def ready():
-    from fastapi.responses import JSONResponse
-
     worker = getattr(app.state, "worker", None)
-    healthy = worker is not None and not worker.done()
-    if healthy:
+    worker_alive = worker is not None and not worker.done()
+    inbox = getattr(app.state, "inbox", None)
+    sqlite_ok = False
+    paused = False
+    queue_summary: dict[str, int] = {}
+    if inbox is not None:
         try:
-            await app.state.inbox.counts()
+            if hasattr(inbox, "get_admin_status"):
+                status = await inbox.get_admin_status()
+                paused = bool(status.get("paused", False))
+                queue_summary = dict(status.get("counts") or {})
+            else:
+                queue_summary = await inbox.counts()
+            sqlite_ok = True
         except Exception:
-            healthy = False
-    return JSONResponse({"ready": healthy}, status_code=200 if healthy else 503)
+            sqlite_ok = False
+    healthy = worker_alive and sqlite_ok
+    return JSONResponse(
+        {
+            "ready": healthy,
+            "sqlite_ok": sqlite_ok,
+            "worker_alive": worker_alive,
+            "paused": paused,
+            "queue": queue_summary,
+        },
+        status_code=200 if healthy else 503,
+    )
 
 
 @app.get("/media/{filename}")

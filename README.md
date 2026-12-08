@@ -2,7 +2,7 @@
 
 This is the canonical modular repository, based on the original user ZIP. It is a **single-business development baseline**, not a multi-tenant SaaS release. No customer accounts, Embedded Signup or Coexistence have been added. Nothing has been deployed.
 
-Read `PHASE1_IMPLEMENTATION_REPORT.md` for verification, limitations and the exact changed-file list. `PHASE1_CHANGELOG.md` records logical changes. `docs/PHASE1_MIGRATIONS.md` covers data upgrade, operator review, backup and rollback. Original modular baseline: commit `d347177` on branch `phase1/stabilize`; the original ZIP is retained in `../phase1-checkpoint/`.
+Read `PHASE1_IMPLEMENTATION_REPORT.md` for verification, limitations and the exact changed-file list. `PHASE1_CHANGELOG.md` records logical changes. `docs/PHASE1_MIGRATIONS.md` covers data upgrade, operator review, backup and rollback. `docs/STORAGE_AND_BACKUP.md` covers durable storage (Astra DB free tier vs Render persistent disk) and SQLite/Astra backup & restore procedures. Original modular baseline: commit `d347177` on branch `phase1/stabilize`; the original ZIP is retained in `../phase1-checkpoint/`.
 
 ## Preserved functionality
 
