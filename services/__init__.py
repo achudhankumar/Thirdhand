@@ -823,73 +823,99 @@ def detect_place_choice(text: str) -> str | None:
 def _prompt_language() -> dict[str, Any]:
     body = (
         "Welcome to *Thirdhand AI* 🤝\n\n"
-        "Your 24/7 intelligent WhatsApp Super-Agent.\n\n"
+        "Your honest 24/7 WhatsApp AI Assistant.\n\n"
         "Please choose your preferred language:\n"
         "1️⃣ *English* (Default)\n"
         "2️⃣ *தமிழ்* (Tamil)\n"
-        "3️⃣ *മലയാളം* (Malayalam)\n"
-        "4️⃣ *తెలుగు* (Telugu)\n"
-        "5️⃣ *ಕನ್ನಡ* (Kannada)\n"
-        "6️⃣ *हिन्दी* (Hindi)\n\n"
-        "Tap a button below or type your language name / number (1-6):"
+        "3️⃣ *Tanglish* (Tamil in English letters)\n"
+        "4️⃣ *മലയാളം* (Malayalam)\n"
+        "5️⃣ *తెలుగు* (Telugu)\n"
+        "6️⃣ *ಕನ್ನಡ* (Kannada)\n"
+        "7️⃣ *हिन्दी* (Hindi)\n\n"
+        "Tap a button below or type your language name:"
     )
     buttons = [
         {"id": "lang_english", "title": "English"},
         {"id": "lang_tamil", "title": "தமிழ் (Tamil)"},
-        {"id": "lang_malayalam", "title": "മലയാളം (Malayalam)"},
+        {"id": "lang_tanglish", "title": "Tanglish"},
     ]
     return {"text": body, "buttons": buttons, "stage": "onboarding_language"}
 
 
+build_language_prompt = _prompt_language
+
+
 def _welcome_greeting(lang: str) -> dict[str, Any]:
-    if lang in {"tamil", "tanglish"}:
+    if lang == "tamil":
         body = (
             "வணக்கம்! *Thirdhand AI* 🤝-க்கு வரவேற்கிறோம்!\n\n"
-            "நான் உங்கள் 24/7 தனிப்பட்ட வாட்ஸ்அப் சூப்பர்-ஏஜென்ட் (Autonomous AI Agent).\n\n"
-            "✨ *நான் உங்களுக்கு என்னென்ன உதவிகள் செய்யலாம்?*\n"
-            "• 🎨 4K AI படங்கள் & தொழில்நுட்ப டயகிராம்கள் உருவாக்குதல்\n"
-            "• 💡 சந்தேகங்கள், திட்டங்கள், கணக்குகள், மொழிபெயர்ப்பு & கோடிங்\n"
-            "• 🍽️ உணவு & மளிகைப் பொருட்கள் நேரடி ஆர்டர் (Zomato / Blinkit)\n"
-            "• 🎬 சினிமா டிக்கெட் & உள்ளூர் இடங்கள் கண்டறிதல்\n"
-            "• 🎙️ ஆடியோ வாய்ஸ் நோட்கள் & PDF சுருக்கம்\n\n"
-            "இப்போது உங்களுக்கு என்ன உதவி வேண்டும் என்று தாராளமாகக் கேளுங்கள்!"
+            "நான் உங்கள் 24/7 வாட்ஸ்அப் AI உதவியாளர்.\n\n"
+            "✨ *நான் உங்களுக்கு உதவக்கூடிய உண்மையான சேவைகள்:*\n"
+            "• 🎙️ வாய்ஸ் நோட், புகைப்படம் (OCR) & PDF சுருக்கம் / கேள்வி-பதில்\n"
+            "• ⏰ IST நினைவூட்டல்கள் (தினசரி/வாராந்திர) & தினசரி சுருக்கம் (Daily Briefing)\n"
+            "• 🔎 ஆதார இணைப்புகளுடன் (Sources) நேரடி இணையத் தேடல்\n"
+            "• 🧮 கணக்கு, அளவு/நாணய மாற்றி, மொழிபெயர்ப்பு & மெசேஜ் வரைவு\n"
+            "• 🔗 அதிகாரப்பூர்வ ஆப் லிங்க் & UPI கோரிக்கை (நீங்கள் செலுத்தும் வரை unpaid)\n"
+            "• 🔒 தனியுரிமை: `export my data`, `delete my data`, `stop` / `start`\n\n"
+            "இப்போது உங்களுக்கு என்ன உதவி வேண்டும் என்று கேளுங்கள்!"
         )
         buttons = [
-            {"id": "Create a photorealistic AI image", "title": "🎨 AI படம் வரை"},
-            {"id": "Search a good food spot near me", "title": "🍽️ உணவு இடங்கள்"},
-            {"id": "How does Thirdhand AI work?", "title": "💡 உதவி / வழிகாட்டி"},
+            {"id": "Daily briefing", "title": "☀️ தினசரி சுருக்கம்"},
+            {"id": "Search a good food spot near me", "title": "📍 அருகிலுள்ள இடங்கள்"},
+            {"id": "Help", "title": "💡 உதவி"},
+        ]
+    elif lang == "tanglish":
+        body = (
+            "Vanakkam bro! *Thirdhand AI* 🤝-ku welcome!\n\n"
+            "Naan unga 24/7 WhatsApp AI Assistant.\n\n"
+            "✨ *Naan ungalukku panna koodiya real features:*\n"
+            "• 🎙️ Voice note, Photo OCR/Q&A & PDF summary\n"
+            "• ⏰ IST Reminders (daily/weekly/weekdays) & Daily Briefing\n"
+            "• 🔎 Verified source links-oda Live Web Search\n"
+            "• 🧮 Math, Unit/Currency converter, Translation & Message drafting\n"
+            "• 🔗 Official app handoffs & UPI payment request (unpaid until you pay)\n"
+            "• 🔒 Privacy: `export my data`, `delete my data`, `stop` / `start`\n\n"
+            "Ippo enna help venum-nu kelunga bro!"
+        )
+        buttons = [
+            {"id": "Daily briefing", "title": "☀️ Daily Briefing"},
+            {"id": "Search a good food spot near me", "title": "📍 Nearby Places"},
+            {"id": "Help", "title": "💡 Help"},
         ]
     elif lang == "hindi":
         body = (
             "नमस्ते! *Thirdhand AI* 🤝 में आपका स्वागत है!\n\n"
-            "मैं आपका 24/7 पर्सनल व्हाट्सएप सुपर-एजेंट हूँ।\n\n"
-            "✨ *मैं आपके लिए क्या कर सकता हूँ?*\n"
-            "• 🎨 4K AI चित्र और तकनीकी चित्र बनाना\n"
-            "• 💡 सवाल-जवाब, कोडिंग और अनुवाद\n"
-            "• 🍽️ खाना और किराना ऑर्डर करना\n"
-            "• 🎙️ वॉइस नोट्स और PDF सारांश\n\n"
-            "आप क्या करना चाहते हैं, मुझे बताएं!"
+            "मैं आपका 24/7 व्हाट्सएप AI सहायक हूँ।\n\n"
+            "✨ *मैं आपकी किन वास्तविक कामों में मदद कर सकता हूँ:*\n"
+            "• 🎙️ वॉइस नोट, फोटो OCR और PDF सारांश / प्रश्नोत्तर\n"
+            "• ⏰ IST रिमाइंडर (दैनिक/साप्ताहिक) और डेली ब्रीफिंग\n"
+            "• 🔎 स्रोत लिंक के साथ लाइव वेब खोज\n"
+            "• 🧮 गणित, यूनिट/मुद्रा रूपांतरण, अनुवाद और संदेश ड्राफ्ट\n"
+            "• 🔗 आधिकारिक ऐप हैंडऑफ़ और UPI अनुरोध (भुगतान तक unpaid)\n"
+            "• 🔒 गोपनीयता: `export my data`, `delete my data`, `stop` / `start`\n\n"
+            "बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?"
         )
         buttons = [
-            {"id": "Create a photorealistic AI image", "title": "🎨 AI चित्र बनाएं"},
-            {"id": "Search a good food spot near me", "title": "🍽️ भोजन खोजें"},
+            {"id": "Daily briefing", "title": "☀️ डेली ब्रीफिंग"},
+            {"id": "Search a good food spot near me", "title": "📍 आस-पास की जगहें"},
         ]
     else:
         body = (
             "Welcome to *Thirdhand AI* 🤝\n\n"
-            "Your 24/7 autonomous WhatsApp Super-Agent.\n\n"
-            "✨ *Here is what I can do for you:* \n"
-            "• 🎨 High-res 4K AI imagery & architectural blueprints\n"
-            "• 💡 General queries, complex logic, coding & translations\n"
-            "• 🍽️ Food & grocery delivery (Zomato / Blinkit / Swiggy)\n"
-            "• 🎬 Cinema showtimes & transit scout\n"
-            "• 🎙️ Voice notes (STT) & document intelligence\n\n"
-            "How can I help you today? Ask me anything or select an option below:"
+            "Your 24/7 WhatsApp AI Assistant.\n\n"
+            "✨ *Here is what I can genuinely help you with:*\n"
+            "• 🎙️ Voice notes, Photo OCR/Q&A & PDF summaries\n"
+            "• ⏰ IST Reminders (one-off, daily, weekly, weekdays) & Daily Briefing\n"
+            "• 🔎 Live Web Search with verified source links\n"
+            "• 🧮 Safe Math, Unit & Currency conversion, Translation & Message drafts\n"
+            "• 🔗 Safe official app handoffs & UPI payment links (unpaid until you complete it)\n"
+            "• 🔒 Privacy controls: `export my data`, `delete my data`, `stop` / `start`\n\n"
+            "How can I help you today?"
         )
         buttons = [
-            {"id": "Create a photorealistic AI image", "title": "🎨 Create AI Image"},
-            {"id": "Search a good food spot near me", "title": "🍽️ Food Spots"},
-            {"id": "How does Thirdhand AI work?", "title": "💡 Help & Guide"},
+            {"id": "Daily briefing", "title": "☀️ Daily Briefing"},
+            {"id": "Search a good food spot near me", "title": "📍 Nearby Places"},
+            {"id": "Help", "title": "💡 Help"},
         ]
     return {"text": body, "buttons": buttons, "stage": "onboarding_completed"}
 

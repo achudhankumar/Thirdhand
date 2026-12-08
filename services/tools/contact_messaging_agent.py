@@ -365,12 +365,12 @@ class ContactMessagingAgent:
                 )
             else:
                 reply = (
-                    f"✅ *Message delivered to {target_name} successfully!*\n"
+                    f"✅ *Message accepted by WhatsApp for {target_name}*\n"
                     f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"👤 *Recipient:* {target_name}\n"
                     f"📱 *Phone:* +{phone}\n"
                     f"🆔 *Message ID:* `{provider_ref}`\n"
-                    f"💬 *Delivered Text:*\n"
+                    f"💬 *Sent Text:*\n"
                     f"_{msg_body}_\n\n"
                     f"🔗 *Open Chat:* https://wa.me/{phone}"
                 )
