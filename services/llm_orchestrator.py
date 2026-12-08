@@ -240,6 +240,23 @@ class ReminderManageArgs(Arguments):
     reminder_id: str | None = Field(default=None, max_length=100)
 
 
+class GoogleCalendarEventArgs(Arguments):
+    summary: str = Field(min_length=1, max_length=200)
+    start_time: str = Field(min_length=10, max_length=64)
+    end_time: str = Field(min_length=10, max_length=64)
+    description: str = Field(default="", max_length=1000)
+    location: str = Field(default="", max_length=200)
+    timezone: str = Field(default="Asia/Kolkata", max_length=64)
+
+
+class GmailDraftArgs(Arguments):
+    to: str = Field(min_length=3, max_length=200)
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=4000)
+    cc: str | None = Field(default=None, max_length=200)
+    bcc: str | None = Field(default=None, max_length=200)
+
+
 TOOL_MODELS = {
     "get_train_live_status": (
         TrainArgs,
@@ -327,6 +344,14 @@ TOOL_MODELS = {
     "manage_reminders": (
         ReminderManageArgs,
         "Schedule, list, edit, or cancel one-off or recurring (daily/weekly/weekdays) reminders in IST",
+    ),
+    "google_calendar_event": (
+        GoogleCalendarEventArgs,
+        "Prepare a Google Calendar event for explicit user confirmation before creating it via Google Calendar API",
+    ),
+    "gmail_draft": (
+        GmailDraftArgs,
+        "Prepare a Gmail draft for explicit user confirmation before saving it via Gmail API",
     ),
 }
 
@@ -1002,8 +1027,149 @@ class LLMOrchestrator:
             if res.get("status") == "success":
                 await self.memory.update_profile(user_id, state)
             return res
+        if name in {"google_calendar_event", "gmail_draft"}:
+            from services.capabilities import make_action_result
+            from services.integrations.google_oauth import (
+                build_authorization_url,
+                check_google_connection,
+            )
+
+            session = await self.memory.get_session(user_id)
+            conn = check_google_connection(session.profile, self.settings)
+            if conn.get("status") != "success":
+                auth_res = build_authorization_url(user_id, self.settings)
+                return {
+                    "status": auth_res.get("status", "unsupported"),
+                    "evidence": None,
+                    "provider_reference": None,
+                    "handoff_url": auth_res.get("handoff_url") or auth_res.get("auth_url"),
+                    "message": (
+                        "Google OAuth is not connected. Share the OAuth connect URL with the user "
+                        "and do NOT claim any event or draft was created."
+                    ),
+                    "error": conn.get("error") or auth_res.get("error"),
+                }
+
+            pending_action = {
+                "tool": name,
+                "args": args,
+            }
+            await self.memory.change_profile(
+                user_id,
+                lambda p, _act=pending_action: p.update(pending_integration_action=_act),
+            )
+            return make_action_result(
+                status="pending",
+                message=(
+                    f"Explicit user approval required before executing {name}. "
+                    "Summarize the exact details and ask the user to reply 'yes'/'confirm' to proceed or 'no'/'cancel' to abort."
+                ),
+                pending_action=pending_action,
+            )
         target = self.shopping if name == "compare_ecommerce_products" else self.transit
         return await getattr(target, name)(**args)
+
+    async def _handle_pending_integration_action(
+        self, user_id: str, text: str, session: object
+    ) -> dict[str, object] | None:
+        """Enforce explicit user confirmation before executing Google Calendar or Gmail APIs."""
+        pending = getattr(session, "profile", {}).get("pending_integration_action")
+        if not isinstance(pending, dict) or not pending.get("tool"):
+            return None
+
+        cmd = text.strip().lower()
+        confirm_words = {"yes", "confirm", "approve", "ok", "confirm action", "ஆம்", "உறுதி"}
+        cancel_words = {"no", "cancel", "stop", "decline", "reject", "வேண்டாம்", "ரத்து"}
+        if cmd not in confirm_words and cmd not in cancel_words:
+            return None
+
+        await self.memory.change_profile(
+            user_id, lambda p: p.pop("pending_integration_action", None)
+        )
+        if cmd in cancel_words:
+            cancel_msg = "❌ Cancelled pending Google action. No calendar event or Gmail draft was created."
+            await self.memory.append_message(user_id, "user", text)
+            await self.memory.append_message(user_id, "assistant", cancel_msg)
+            return {
+                "status": "failed",
+                "evidence": None,
+                "provider_reference": None,
+                "reply": cancel_msg,
+                "buttons": [],
+                "profile": (await self.memory.get_session(user_id)).profile,
+            }
+
+        from services.integrations.gmail_drafts import create_gmail_draft
+        from services.integrations.google_calendar import create_calendar_event
+        from services.integrations.google_oauth import (
+            build_authorization_url,
+            get_valid_access_token,
+        )
+
+        token_res = await get_valid_access_token(session.profile, self.settings)
+        if token_res.get("refreshed_tokens"):
+            refreshed = token_res["refreshed_tokens"]
+            await self.memory.change_profile(
+                user_id, lambda p, _tok=refreshed: p.update(google_oauth=_tok)
+            )
+        if token_res.get("status") != "success":
+            auth_res = build_authorization_url(user_id, self.settings)
+            handoff_url = auth_res.get("handoff_url") or auth_res.get("auth_url")
+            msg = (
+                f"⚠️ Google OAuth is not connected. Please connect here: {handoff_url}"
+                if handoff_url
+                else f"⚠️ {auth_res.get('message') or token_res.get('message') or 'Google OAuth is not connected.'}"
+            )
+            await self.memory.append_message(user_id, "user", text)
+            await self.memory.append_message(user_id, "assistant", msg)
+            return {
+                "status": token_res.get("status", "failed"),
+                "evidence": None,
+                "provider_reference": None,
+                "handoff_url": handoff_url,
+                "reply": msg,
+                "buttons": [],
+                "profile": (await self.memory.get_session(user_id)).profile,
+            }
+
+        access_token = str(token_res["access_token"])
+        tool_name = str(pending["tool"])
+        args = dict(pending.get("args") or {})
+        if tool_name == "google_calendar_event":
+            res = await create_calendar_event(access_token, **args)
+        elif tool_name == "gmail_draft":
+            res = await create_gmail_draft(access_token, **args)
+        else:
+            res = {"status": "unsupported", "evidence": None, "provider_reference": None, "message": f"Unsupported action: {tool_name}"}
+
+        provider_ref = res.get("provider_reference")
+        if res.get("status") == "success" and provider_ref:
+            ok_msg = (
+                f"✅ *{tool_name.replace('_', ' ').title()} completed.*\n"
+                f"🆔 *Receipt ID:* `{provider_ref}`"
+            )
+            await self.memory.append_message(user_id, "user", text)
+            await self.memory.append_message(user_id, "assistant", ok_msg)
+            return {
+                "status": "success",
+                "evidence": res.get("evidence"),
+                "provider_reference": provider_ref,
+                "reply": ok_msg,
+                "buttons": [],
+                "profile": (await self.memory.get_session(user_id)).profile,
+            }
+
+        fail_msg = f"❌ *Google action failed:* {res.get('message') or res.get('error') or 'Unknown error'}"
+        await self.memory.append_message(user_id, "user", text)
+        await self.memory.append_message(user_id, "assistant", fail_msg)
+        return {
+            "status": res.get("status", "failed"),
+            "evidence": None,
+            "provider_reference": None,
+            "reply": fail_msg,
+            "buttons": [],
+            "profile": (await self.memory.get_session(user_id)).profile,
+        }
 
     async def respond(self, user_id: str, text: str) -> str:
         command = text.strip().lower()
@@ -1037,6 +1203,9 @@ class LLMOrchestrator:
                 "AI service is not configured; no live result is available"
             )
         session = await self.memory.get_session(user_id)
+        pending_res = await self._handle_pending_integration_action(user_id, text, session)
+        if pending_res is not None:
+            return str(pending_res["reply"])
         history = _normalize_history(await self.memory.get_history(user_id))
         confirmed = (
             command in {"confirm checkout", "checkout confirm", "checkout உறுதி"}
@@ -1660,6 +1829,10 @@ class LLMOrchestrator:
                 "buttons": movie_step.get("buttons", []),
                 "profile": (await self.memory.get_session(user_id)).profile,
             }
+
+        pending_res = await self._handle_pending_integration_action(user_id, text, session)
+        if pending_res is not None:
+            return pending_res
 
         # Universal Autonomous E-Commerce & Platform Handshake (Blinkit, Amazon, Swiggy, Flipkart, etc.)
         from services.tools.autonomous_commerce_agent import AutonomousCommerceAgent

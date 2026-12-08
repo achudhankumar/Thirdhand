@@ -171,6 +171,20 @@ CAPABILITY_REGISTRY: dict[str, CapabilityEntry] = {
         requirement="Per-user session storage",
         module="services/global_support/schedule.py",
     ),
+    "google_calendar": CapabilityEntry(
+        name="google_calendar",
+        status=CapabilityStatus.PARTIAL,
+        description="Creates and lists Google Calendar events via Google Calendar v3 REST API with explicit user approval and verified event ID receipt.",
+        requirement="GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, Google OAuth consent, and explicit user confirmation",
+        module="services/integrations/google_calendar.py",
+    ),
+    "gmail_drafts": CapabilityEntry(
+        name="gmail_drafts",
+        status=CapabilityStatus.PARTIAL,
+        description="Creates Gmail drafts via Gmail v1 REST API with explicit user approval and verified draft ID receipt (never sends emails automatically).",
+        requirement="GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, Google OAuth consent, and explicit user confirmation",
+        module="services/integrations/gmail_drafts.py",
+    ),
     "search_nearby_places": CapabilityEntry(
         name="search_nearby_places",
         status=CapabilityStatus.PARTIAL,

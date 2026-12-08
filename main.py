@@ -1,6 +1,7 @@
 """Thirdhand ASGI application. Run a single worker with a persistent inbox volume."""
 
 import asyncio
+import html
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -142,6 +143,7 @@ async def lifespan(app: FastAPI):
         orchestrator.global_features.inbox = inbox
         app.state.settings = settings
         app.state.inbox = inbox
+        app.state.memory = memory
         app.state.orchestrator = orchestrator
         if settings.enable_simulator:
             from routers.simulator import initialize_simulator
@@ -199,6 +201,94 @@ async def get_media_file(filename: str):
         raise HTTPException(404, "Media file not found")
     media_type = "image/jpeg" if safe_name.endswith((".jpg", ".jpeg")) else "image/png"
     return FileResponse(target, media_type=media_type)
+
+
+def _oauth_html_page(title: str, message: str) -> str:
+    safe_title = html.escape(title)
+    safe_message = html.escape(message)
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<title>{safe_title}</title></head>"
+        "<body style='font-family:sans-serif;max-width:520px;margin:48px auto;padding:0 16px;'>"
+        f"<h2>{safe_title}</h2><p>{safe_message}</p>"
+        "</body></html>"
+    )
+
+
+@app.get("/oauth/google/callback", response_class=HTMLResponse)
+async def google_oauth_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    from services.integrations.google_oauth import exchange_code, verify_oauth_state
+
+    if error:
+        logger.warning("Google OAuth callback returned error=%s", error)
+        return HTMLResponse(
+            _oauth_html_page(
+                "Google Authorization Cancelled",
+                "Google authorization was not completed. Please try again from WhatsApp.",
+            ),
+            status_code=400,
+        )
+
+    settings = request.app.state.settings
+    payload = verify_oauth_state(state or "", settings)
+    if not payload:
+        return HTMLResponse(
+            _oauth_html_page(
+                "Invalid OAuth State",
+                "This authorization link is invalid or expired. Please request a new link in WhatsApp.",
+            ),
+            status_code=400,
+        )
+
+    if not code or not code.strip():
+        return HTMLResponse(
+            _oauth_html_page(
+                "Missing Authorization Code",
+                "Google did not return an authorization code. Please try again from WhatsApp.",
+            ),
+            status_code=400,
+        )
+
+    orchestrator = getattr(request.app.state, "orchestrator", None)
+    http_client = getattr(orchestrator, "client", None)
+    result = await exchange_code(code, settings, http_client=http_client)
+    if result.get("status") != "success" or not isinstance(result.get("tokens"), dict):
+        status_code = 503 if result.get("status") == "unsupported" else 400
+        return HTMLResponse(
+            _oauth_html_page(
+                "Google Connection Failed",
+                str(result.get("message") or "Could not complete Google authorization."),
+            ),
+            status_code=status_code,
+        )
+
+    memory = getattr(request.app.state, "memory", None) or getattr(
+        orchestrator, "memory", None
+    )
+    if memory is None:
+        return HTMLResponse(
+            _oauth_html_page(
+                "Storage Unavailable",
+                "Session storage is temporarily unavailable. Please try again later.",
+            ),
+            status_code=503,
+        )
+
+    await memory.update_profile(
+        payload["user_id"], {"google_oauth": result["tokens"]}
+    )
+    return HTMLResponse(
+        _oauth_html_page(
+            "Google Connected",
+            "Your Google account is connected. You can return to WhatsApp now.",
+        ),
+        status_code=200,
+    )
 
 
 app.include_router(simulator_router)

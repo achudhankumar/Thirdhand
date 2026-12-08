@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     google_places_api_key: SecretStr = SecretStr("")
     google_maps_api_key: SecretStr = SecretStr("")
     google_routes_api_key: SecretStr = SecretStr("")
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    google_redirect_uri: str = "http://localhost:8000/oauth/google/callback"
     amadeus_client_id: SecretStr = SecretStr("")
     amadeus_client_secret: SecretStr = SecretStr("")
     amadeus_environment: Literal["test", "production"] = "test"
