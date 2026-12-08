@@ -745,8 +745,10 @@ class LLMOrchestrator:
                 max_retries=1,
             )
         elif gemini_key_val:
-            self.settings.openai_chat_model = getattr(
-                settings, "gemini_chat_model", "gemini-3.5-flash-lite"
+            from services.llm_router import resolve_gemini_model
+
+            self.settings.openai_chat_model = resolve_gemini_model(
+                getattr(settings, "gemini_chat_model", "gemini-2.5-flash")
             )
             self.client = AsyncOpenAI(
                 api_key=gemini_key_val,
@@ -770,23 +772,21 @@ class LLMOrchestrator:
             if not result.text.strip():
                 raise ValueError("No speech could be transcribed")
             return result.text[:8000]
-        if (
-            gemini_key
-            and not gemini_key.startswith("test")
-            and isinstance(self.client, AsyncOpenAI)
-        ):
-            audio = await normalize_audio(data)
+        if gemini_key and not gemini_key.startswith("test"):
+            from services.llm_router import get_gemini_candidate_models
+
+            try:
+                audio = await normalize_audio(data)
+                audio_mime = "audio/wav"
+            except Exception as norm_exc:
+                logger.warning("normalize_audio failed, falling back to audio/ogg: %s", norm_exc)
+                audio = data
+                audio_mime = "audio/ogg"
+
             preferred_model = getattr(
-                self.settings, "gemini_chat_model", "gemini-3.5-flash-lite"
+                self.settings, "gemini_chat_model", "gemini-2.5-flash"
             )
-            candidate_models = [
-                preferred_model,
-                "gemini-3.5-flash-lite",
-                "gemini-flash-lite-latest",
-                "gemini-flash-latest",
-            ]
-            seen_models = set()
-            models_to_try = [m for m in candidate_models if not (m in seen_models or seen_models.add(m))]
+            models_to_try = get_gemini_candidate_models(preferred_model)
 
             for model_name in models_to_try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
@@ -804,7 +804,7 @@ class LLMOrchestrator:
                                             },
                                             {
                                                 "inline_data": {
-                                                    "mime_type": "audio/wav",
+                                                    "mime_type": audio_mime,
                                                     "data": base64.b64encode(audio).decode(),
                                                 }
                                             },
@@ -820,6 +820,12 @@ class LLMOrchestrator:
                                 transcript = "".join(p.get("text", "") for p in parts).strip()
                                 if transcript:
                                     return transcript[:8000]
+                        else:
+                            logger.warning(
+                                "Gemini transcription %s returned HTTP %s",
+                                model_name,
+                                resp.status_code,
+                            )
                 except Exception as ex:
                     logger.warning("Transcription attempt on %s failed: %s", model_name, ex)
                     continue

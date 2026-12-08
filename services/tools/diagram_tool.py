@@ -176,7 +176,7 @@ class VisualDiagramTool:
             "Detail subject anatomy, rich micro-textures, volumetric cinematic lighting, color palette, camera lens (85mm f/1.2), and depth of field. "
             "Return ONLY the raw prompt paragraph in English without quotes or commentary."
         )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
         try:
             async with httpx.AsyncClient(timeout=4.0) as http:
                 resp = await http.post(
