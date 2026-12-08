@@ -1,11 +1,14 @@
 """Module 1: Local Scout & Civic Utilities (In-Chat Nearby Discovery, TNEB Bill Calculator, Jan Aushadhi Generic Medicine Finder)."""
 
+import logging
 import math
 from typing import Any
 from urllib.parse import urlencode
 
 from services.http import request_json
 from services.tools.local_tool import LocalTool
+
+logger = logging.getLogger(__name__)
 
 GENERIC_MEDICINES_DB = {
     "dolo 650": {
@@ -990,6 +993,7 @@ def format_in_chat_places(
         places_data.get("is_sample")
         or "Sample" in str(places_data.get("source", ""))
     )
+    key_missing = bool(places_data.get("key_missing"))
 
     if lang == "tamil":
         header = (
@@ -997,7 +1001,9 @@ def format_in_chat_places(
             if pin
             else f"🍽️ *{locality} பகுதியில் பரிந்துரைகள்:*\n"
         )
-        if is_sample:
+        if key_missing:
+            header += "_(Google Maps/Places key missing — நேரடி Google Maps தேடல் இல்லை; மாதிரி/மதிப்பீட்டுப் பட்டியல் மட்டுமே, Google Maps-ல் சரிபார்க்கவும்)_\n"
+        elif is_sample:
             header += "_(குறிப்பு: இது மாதிரி/மதிப்பீட்டுப் பட்டியல் மட்டுமே — நேரடி ரேட்டிங் மற்றும் நேரத்தை Google Maps-ல் சரிபார்க்கவும்)_\n"
     elif lang == "tanglish":
         header = (
@@ -1005,7 +1011,9 @@ def format_in_chat_places(
             if pin
             else f"🍽️ *{locality} area-la irukura spots:*\n"
         )
-        if is_sample:
+        if key_missing:
+            header += "_(Google Maps/Places key missing — live search illa; sample/estimate directory mattum dhaan, Google Maps-la verify pannunga)_\n"
+        elif is_sample:
             header += "_(Note: Sample/estimate directory only — live ratings & opening hours Google Maps-la verify pannunga)_\n"
     elif lang == "malayalam":
         header = (
@@ -1013,7 +1021,9 @@ def format_in_chat_places(
             if pin
             else f"🍽️ *{locality} അടുത്തുള്ള ഭക്ഷണശാലകൾ:*\n"
         )
-        if is_sample:
+        if key_missing:
+            header += "_(Google Maps/Places key missing — സാമ്പിൾ/ഏകദേശ പട്ടിക മാത്രം, Google Maps പരിശോധിക്കുക)_\n"
+        elif is_sample:
             header += "_(ശ്രദ്ധിക്കുക: സാമ്പിൾ/ഏകദേശ പട്ടിക മാത്രം — തത്സമയ വിവരങ്ങൾക്ക് Google Maps പരിശോധിക്കുക)_\n"
     else:
         header = (
@@ -1021,7 +1031,9 @@ def format_in_chat_places(
             if pin
             else f"🍽️ *Suggested Spots near {locality}:*\n"
         )
-        if is_sample:
+        if key_missing:
+            header += "_(Google Maps/Places key missing — live map search unavailable; showing sample/estimate directory only, verify on Google Maps)_\n"
+        elif is_sample:
             header += "_(Note: Sample/estimate directory only — ratings, prices, and hours are not live data; verify on Google Maps)_\n"
 
     blocks = []
@@ -1147,7 +1159,13 @@ class LocalScoutTool(LocalTool):
         curated = _build_curated_recommendations(
             category, latitude, longitude, profile=profile
         )
-        key = self.settings.google_places_api_key.get_secret_value().strip()
+        raw_key = getattr(self.settings, "google_places_api_key", None)
+        key = (
+            raw_key.get_secret_value().strip()
+            if hasattr(raw_key, "get_secret_value")
+            else str(raw_key or "").strip()
+        )
+        api_error: str | None = None
         if key:
             try:
                 data = await request_json(
@@ -1175,26 +1193,46 @@ class LocalScoutTool(LocalTool):
                 api_places = data.get("places", [])
                 if api_places:
                     return {
+                        "status": "success",
                         "source": "Google Places",
                         "is_sample": False,
+                        "key_missing": False,
                         "places": api_places,
+                        "recommendations": api_places,
                         "note": "Live Google Places results. Opening hours are provider reports; call to confirm.",
                     }
-            except Exception:
-                pass
+                api_error = "Google Places returned no live results for this query."
+            except Exception as exc:
+                logger.warning("Google Places search failed (%s)", type(exc).__name__)
+                api_error = f"Google Places API request failed ({type(exc).__name__})."
 
         prof = profile or {}
         lang = prof.get("language") or "english"
+        key_missing = not bool(key)
+        if key_missing:
+            message = "Google Maps/Places key missing — live map search is unavailable. Showing sample/estimate local directory only; verify on Google Maps."
+            source = "Sample/Estimate Local Directory (Google Maps/Places key missing)"
+            note = "Google Maps/Places key missing. Sample/estimate directory only; ratings, review counts, prices, and opening hours are not live data — verify on Google Maps."
+            status = "unconfigured"
+        else:
+            message = f"{api_error} Showing sample/estimate local directory only; verify on Google Maps."
+            source = "Sample/Estimate Local Directory (Google Places API unavailable)"
+            note = f"{api_error} Sample/estimate directory only; verify on Google Maps."
+            status = "failed"
+
         result = {
-            "source": "Sample/Estimate Local Directory (Google Places API not configured or unavailable)",
+            "status": status,
+            "key_missing": key_missing,
+            "message": message,
+            "source": source,
             "is_sample": True,
-            "note": "Sample/estimate directory only. Ratings, review counts, prices, and opening hours are not live data; verify on Google Maps.",
+            "note": note,
             "pincode": prof.get("pincode", ""),
             "locality": prof.get("locality") or prof.get("place") or "",
             "surrounding_areas": prof.get("surrounding_areas", []),
             "places": curated,
             "recommendations": curated,
-            "instruction": "Present these sample/estimate suggestions clearly labeled as Sample/Estimate (not live ratings or live opening hours).",
+            "instruction": "State honestly that live Google Maps/Places data is unavailable (or key is missing) and present these sample/estimate suggestions clearly labeled as Sample/Estimate.",
         }
         result["formatted_in_chat"] = format_in_chat_places(
             result, lang=lang, profile=prof

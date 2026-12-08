@@ -203,7 +203,7 @@ async def test_whisper_and_vision_real_sdk(settings, memory):
 
 def test_tool_schema_contract():
     tools = tool_schemas()
-    assert len(tools) == 14
+    assert len(tools) == 24
     assert any(t["function"]["name"] == "generate_ai_image" for t in tools)
     assert all(
         t["function"]["parameters"]["additionalProperties"] is False for t in tools

@@ -178,6 +178,68 @@ class ImageGenArgs(Arguments):
     )
 
 
+class LiveSearchArgs(Arguments):
+    query: str = Field(min_length=2, max_length=300)
+
+
+class CalculateArgs(Arguments):
+    expression: str = Field(min_length=1, max_length=300)
+
+
+class UnitConvertArgs(Arguments):
+    value: float
+    from_unit: str = Field(min_length=1, max_length=40)
+    to_unit: str = Field(min_length=1, max_length=40)
+
+
+class CurrencyConvertArgs(Arguments):
+    amount: float = Field(ge=0, allow_inf_nan=False)
+    from_currency: str = Field(min_length=2, max_length=10)
+    to_currency: str = Field(min_length=2, max_length=10)
+
+
+class TranslateArgs(Arguments):
+    text: str = Field(min_length=1, max_length=500)
+    target_language: str = Field(min_length=2, max_length=40)
+    source_language: str = Field(default="en", min_length=2, max_length=40)
+
+
+class DraftMessageArgs(Arguments):
+    purpose: str = Field(min_length=2, max_length=300)
+    recipient: str = Field(default="", max_length=100)
+    tone: Literal["formal", "polite", "casual"] = "polite"
+    language: Literal["english", "tamil", "tanglish"] = "english"
+    details: str = Field(default="", max_length=1000)
+    channel: Literal["whatsapp", "email"] = "whatsapp"
+
+
+class HandoffArgs(Arguments):
+    action_type: str = Field(min_length=2, max_length=60)
+    summary: str = Field(min_length=2, max_length=500)
+    params: dict[str, str | int | float | None] = Field(default_factory=dict)
+
+
+class UpiRequestArgs(Arguments):
+    payee_vpa: str = Field(min_length=3, max_length=100)
+    payee_name: str = Field(min_length=1, max_length=100)
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    note: str = Field(default="Payment", max_length=80)
+    currency: str = Field(default="INR", max_length=5)
+    transaction_ref: str = Field(default="", max_length=35)
+
+
+class DailyBriefingArgs(Arguments):
+    pass
+
+
+class ReminderManageArgs(Arguments):
+    action: Literal["schedule", "list", "edit", "cancel"]
+    title: str | None = Field(default=None, max_length=200)
+    due_at: str | None = Field(default=None, max_length=100)
+    recurrence: Literal["once", "daily", "weekly", "weekdays"] | None = None
+    reminder_id: str | None = Field(default=None, max_length=100)
+
+
 TOOL_MODELS = {
     "get_train_live_status": (
         TrainArgs,
@@ -226,6 +288,46 @@ TOOL_MODELS = {
         ImageGenArgs,
         "Generate high-quality AI images, photos, illustrations, or digital art based on a creative description or prompt (e.g. moon image, anime wallpaper, futuristic city, realistic portrait)",
     ),
+    "live_search": (
+        LiveSearchArgs,
+        "Search the live web for current facts and always return source links",
+    ),
+    "smart_calculate": (
+        CalculateArgs,
+        "Evaluate arithmetic expressions safely (supports lakh/crore and percentages)",
+    ),
+    "convert_units": (
+        UnitConvertArgs,
+        "Convert between units (length, weight, volume, area including cent/ground, data, time, temperature)",
+    ),
+    "convert_currency": (
+        CurrencyConvertArgs,
+        "Convert currencies using live free exchange rates",
+    ),
+    "translate_text": (
+        TranslateArgs,
+        "Translate text between supported languages",
+    ),
+    "draft_message": (
+        DraftMessageArgs,
+        "Draft a WhatsApp message or email in English, Tamil, or Tanglish without sending it",
+    ),
+    "create_action_handoff": (
+        HandoffArgs,
+        "Create a safe official deep-link handoff with a prepared summary (never claims done)",
+    ),
+    "create_upi_payment_request": (
+        UpiRequestArgs,
+        "Generate a standard upi://pay?... payment request link explicitly labelled unpaid until completed",
+    ),
+    "daily_briefing": (
+        DailyBriefingArgs,
+        "Generate an on-request daily briefing combining real weather (when enabled), tasks, and reminders",
+    ),
+    "manage_reminders": (
+        ReminderManageArgs,
+        "Schedule, list, edit, or cancel one-off or recurring (daily/weekly/weekdays) reminders in IST",
+    ),
 }
 
 
@@ -241,6 +343,17 @@ def tool_schemas() -> list[dict]:
         }
         for name, (model, description) in TOOL_MODELS.items()
     ]
+
+
+def _sanitize_whatsapp_markdown(text: str, max_len: int = 3500) -> str:
+    """Normalize markdown for WhatsApp: **bold** -> *bold*, ### Heading -> *Heading:*, and cap length."""
+    if not text:
+        return text
+    cleaned = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+    cleaned = re.sub(r"(?m)^#{1,6}\s+(.+?)\s*$", r"*\1:*", cleaned)
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 3].rstrip() + "..."
+    return cleaned
 
 
 def _sanitize_language_reply(text: str, lang: str) -> str:
@@ -817,6 +930,78 @@ class LLMOrchestrator:
                 except Exception:
                     pass
             return res
+        if name == "live_search":
+            from services.tools.live_search import live_search
+
+            return await live_search(self.settings, **args)
+        if name == "smart_calculate":
+            from services.tools.smart_tools import safe_calculate
+
+            return safe_calculate(**args)
+        if name == "convert_units":
+            from services.tools.smart_tools import convert_units
+
+            return convert_units(**args)
+        if name == "convert_currency":
+            from services.tools.smart_tools import convert_currency
+
+            return await convert_currency(**args)
+        if name == "translate_text":
+            from services.tools.smart_tools import translate_text
+
+            return await translate_text(**args)
+        if name == "draft_message":
+            from services.tools.smart_tools import draft_message
+
+            return draft_message(**args)
+        if name == "create_action_handoff":
+            from services.tools.handoff_tool import create_action_handoff
+
+            return create_action_handoff(**args)
+        if name == "create_upi_payment_request":
+            from services.tools.handoff_tool import create_upi_payment_request
+
+            return create_upi_payment_request(**args)
+        if name == "daily_briefing":
+            from services.daily_briefing import build_daily_briefing
+
+            session = await self.memory.get_session(user_id)
+            return build_daily_briefing(session, settings=self.settings)
+        if name == "manage_reminders":
+            from services.global_support.schedule import (
+                cancel_reminder,
+                edit_reminder,
+                list_reminders,
+                schedule_reminder,
+            )
+
+            session = await self.memory.get_session(user_id)
+            state = dict(session.profile)
+            action = args.get("action")
+            if action == "list":
+                return list_reminders(state)
+            if action == "schedule":
+                res = schedule_reminder(
+                    state,
+                    title=args.get("title") or "",
+                    due_at=args.get("due_at"),
+                    recurrence=args.get("recurrence"),
+                )
+            elif action == "edit":
+                res = edit_reminder(
+                    state,
+                    reminder_id=args.get("reminder_id") or "",
+                    title=args.get("title"),
+                    due_at=args.get("due_at"),
+                    recurrence=args["recurrence"] if args.get("recurrence") is not None else "__unchanged__",
+                )
+            elif action == "cancel":
+                res = cancel_reminder(state, reminder_id=args.get("reminder_id") or "")
+            else:
+                return {"status": "failed", "error": f"Unsupported reminder action: {action}"}
+            if res.get("status") == "success":
+                await self.memory.update_profile(user_id, state)
+            return res
         target = self.shopping if name == "compare_ecommerce_products" else self.transit
         return await getattr(target, name)(**args)
 
@@ -927,6 +1112,7 @@ class LLMOrchestrator:
                 answer = _sanitize_language_reply(
                     answer, mode_info.get("clean_lang", "english")
                 )
+                answer = _sanitize_whatsapp_markdown(answer)
                 await self.memory.append_message(user_id, "assistant", answer)
                 return answer
             if len(message.tool_calls) > 3:
