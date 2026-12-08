@@ -1394,23 +1394,58 @@ class LLMOrchestrator:
         await self.memory.append_message(user_id, "user", text)
         last_local_formatted = None
         for iteration in range(5):
-            try:
-                result = await self.client.chat.completions.create(
-                    model=self.settings.openai_chat_model,
-                    messages=messages,
-                    tools=tool_schemas(),
-                    tool_choice="auto",
-                    parallel_tool_calls=False,
-                    max_tokens=1500,
+            result = None
+            last_exc: Exception | None = None
+            is_gemini_client = (
+                not self.settings.openai_api_key.get_secret_value().strip()
+                and bool(
+                    getattr(self.settings, "gemini_api_key", None)
+                    and self.settings.gemini_api_key.get_secret_value().strip()
                 )
-            except UpstreamError:
-                raise
-            except Exception as exc:
-                status_code = getattr(exc, "status_code", None)
-                logger.warning("AI provider call failed (%s, status=%s)", type(exc).__name__, status_code)
+            )
+            if is_gemini_client:
+                from services.llm_router import get_gemini_candidate_models
+
+                candidate_models = get_gemini_candidate_models(
+                    self.settings.openai_chat_model
+                )
+            else:
+                candidate_models = [self.settings.openai_chat_model]
+
+            for candidate_model in candidate_models:
+                try:
+                    result = await self.client.chat.completions.create(
+                        model=candidate_model,
+                        messages=messages,
+                        tools=tool_schemas(),
+                        tool_choice="auto",
+                        parallel_tool_calls=False,
+                        max_tokens=1500,
+                    )
+                    if candidate_model != self.settings.openai_chat_model:
+                        self.settings.openai_chat_model = candidate_model
+                    break
+                except UpstreamError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    status_code = getattr(exc, "status_code", None)
+                    logger.warning(
+                        "AI provider call failed on %s (%s, status=%s): %s",
+                        candidate_model,
+                        type(exc).__name__,
+                        status_code,
+                        str(exc)[:200],
+                    )
+                    if is_gemini_client and status_code in {400, 404, 429, 500, 502, 503, 504}:
+                        continue
+                    break
+
+            if result is None:
+                status_code = getattr(last_exc, "status_code", None) if last_exc else None
                 raise UpstreamError(
-                    f"AI provider unavailable ({status_code or type(exc).__name__}): {exc}"
-                ) from exc
+                    f"AI provider unavailable ({status_code or type(last_exc).__name__}): {last_exc}"
+                ) from last_exc
             message = result.choices[0].message
             if not message.tool_calls:
                 answer = (message.content or "").strip()
