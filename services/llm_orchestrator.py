@@ -736,6 +736,8 @@ class LLMOrchestrator:
         openai_key = settings.openai_api_key.get_secret_value().strip()
         gemini_key = getattr(settings, "gemini_api_key", None)
         gemini_key_val = gemini_key.get_secret_value().strip() if gemini_key else ""
+        nvidia_key = getattr(settings, "nvidia_api_key", None)
+        nvidia_key_val = nvidia_key.get_secret_value().strip() if nvidia_key else ""
         if client is not None:
             self.client = client
         elif openai_key:
@@ -753,6 +755,16 @@ class LLMOrchestrator:
             self.client = AsyncOpenAI(
                 api_key=gemini_key_val,
                 base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                timeout=settings.http_timeout_seconds,
+                max_retries=1,
+            )
+        elif nvidia_key_val:
+            self.settings.openai_chat_model = getattr(
+                settings, "nvidia_chat_model", "meta/llama-3.3-70b-instruct"
+            )
+            self.client = AsyncOpenAI(
+                api_key=nvidia_key_val,
+                base_url="https://integrate.api.nvidia.com/v1",
                 timeout=settings.http_timeout_seconds,
                 max_retries=1,
             )

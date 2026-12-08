@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     # Hugging Face token for FLUX.1 image generation (free account token).
     hf_token: SecretStr = SecretStr("")
     gemini_chat_model: str = "gemini-2.5-flash"
+    nvidia_chat_model: str = "meta/llama-3.3-70b-instruct"
 
     meta_access_token: SecretStr = SecretStr("")
     whatsapp_token: SecretStr = SecretStr("")
