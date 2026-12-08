@@ -50,8 +50,9 @@ def _curated_ecommerce_catalog(
                 "rating": 4.3,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 4820,
-                    "pros": "Lightweight cushioning, breathable mesh for daily walking & jogging, high value for money",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "Lightweight cushioning, breathable mesh for daily walking & jogging",
                     "cons": "Sole grip is best for road/gym rather than wet trails",
                 },
                 "url": fk_url,
@@ -63,9 +64,10 @@ def _curated_ecommerce_catalog(
                 "rating": 4.5,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 6350,
-                    "pros": "SoftFoam+ sockliner comfort, durable rubber outsole, stylish everyday & workout fit",
-                    "cons": "Runs slightly snug; order 0.5 size up if you have wide feet",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "SoftFoam+ sockliner comfort, durable rubber outsole",
+                    "cons": "Runs slightly snug; check size guide on storefront",
                 },
                 "url": amz_url,
             },
@@ -76,8 +78,9 @@ def _curated_ecommerce_catalog(
                 "rating": 4.6,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 5190,
-                    "pros": "Superior rearfoot GEL shock absorption, arch stability, long-lasting stitching",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "GEL shock absorption, arch stability",
                     "cons": "Limited color options in standard sizes",
                 },
                 "url": amz_url,
@@ -103,8 +106,9 @@ def _curated_ecommerce_catalog(
                 "rating": 4.3,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 19400,
-                    "pros": "Punchy bass, marathon 42-hour battery backup, ASAP Type-C fast charge",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "Punchy bass, long battery backup, Type-C fast charge",
                     "cons": "Case is slightly bulky in tight pockets",
                 },
                 "url": fk_url,
@@ -116,8 +120,9 @@ def _curated_ecommerce_catalog(
                 "rating": 4.6,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 28600,
-                    "pros": "Crisp balanced vocals, clear dual-mic call quality, reliable Bluetooth 5.3 pairing",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "Balanced vocals, dual-mic call quality, Bluetooth 5.3",
                     "cons": "No multi-point switch on the base 2r variant",
                 },
                 "url": amz_url,
@@ -129,8 +134,9 @@ def _curated_ecommerce_catalog(
                 "rating": 4.5,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 14200,
-                    "pros": "Best-in-class 30dB ANC under ₹2,000, low 50ms gaming latency, Realme Link app EQ",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "30dB ANC, low gaming latency, Realme Link app EQ",
                     "cons": "Glossy ear tips attract minor dust",
                 },
                 "url": amz_url,
@@ -142,44 +148,53 @@ def _curated_ecommerce_catalog(
         items = [
             {
                 "store": "flipkart",
-                "title": f"{title_base} — Flipkart Assured Best-Value Edition",
+                "title": f"{title_base} — Entry-Level Option (Sample Estimate)",
                 "price_inr": round(min(cap * 0.65, 1199.0), 0),
                 "rating": 4.4,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 2400,
-                    "pros": "Lowest observed price across platforms, solid build quality, 7-day replacement policy",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "Budget-tier estimate; check live listing for current offers",
                     "cons": "Standard packaging",
                 },
                 "url": fk_url,
             },
             {
                 "store": "amazon",
-                "title": f"{title_base} — Amazon's Choice Top-Rated Pro Model",
+                "title": f"{title_base} — Mid-Range Option (Sample Estimate)",
                 "price_inr": round(min(cap * 0.80, 1599.0), 0),
                 "rating": 4.6,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 3950,
-                    "pros": "Highest verified buyer rating (4.6/5), durable finish, Prime fast delivery",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "Mid-tier estimate; verify live rating and seller on Amazon",
                     "cons": "Slightly higher price than entry-level variants",
                 },
                 "url": amz_url,
             },
             {
                 "store": "amazon",
-                "title": f"{title_base} — Premium Heavy-Duty Series with 1-Year Warranty",
+                "title": f"{title_base} — Premium Option (Sample Estimate)",
                 "price_inr": round(min(cap * 0.95, 2199.0), 0),
                 "rating": 4.5,
                 "review_sentiment": {
                     "label": "positive",
-                    "sample_count": 1820,
-                    "pros": "Premium materials, official brand warranty, consistently positive long-term reviews",
+                    "sample_count": 0,
+                    "method": "sample_estimate (not live review count)",
+                    "pros": "Premium-tier estimate; verify warranty and price on Amazon",
                     "cons": "Premium pricing tier",
                 },
                 "url": amz_url,
             },
         ]
+
+    for item in items:
+        item["is_sample"] = True
+        item["price_type"] = "estimate"
+        item["rating_type"] = "sample_estimate"
+        item["note"] = "Sample/estimate catalog entry; verify live price and ratings on storefront."
 
     if max_budget is not None:
         filtered = [p for p in items if p["price_inr"] <= max_budget]
@@ -311,9 +326,14 @@ class ShoppingTool:
         if not enriched and not is_mock_transport:
             enriched = _curated_ecommerce_catalog(query, max_budget)
             return {
+                "is_sample": True,
+                "source": "Sample/Estimate E-Commerce Catalog (Live storefront scraping unavailable)",
                 "products": enriched,
-                "unavailable_stores": [],
-                "ranking": "Present these Top 3 best-value recommendations across Amazon India and Flipkart directly in chat with Price (INR), Rating (⭐), Review Pros & Cons, and Direct Storefront Links.",
+                "unavailable_stores": unavailable,
+                "ranking": (
+                    "Sample/estimate fallback only (live Amazon/Flipkart scraping unavailable). "
+                    "Prices, ratings, and availability are estimates; verify on the storefront before buying."
+                ),
             }
         return {
             "products": enriched,

@@ -210,7 +210,22 @@ def test_tool_schema_contract():
     )
 
 
-async def test_create_moon_image_fast_track(brain, memory):
+async def test_create_moon_image_fast_track(brain, memory, monkeypatch):
+    from services.tools.diagram_tool import VisualDiagramTool
+
+    async def fake_generate_ai_art_image(self, prompt: str, style_hint: str = ""):
+        return {
+            "status": "success",
+            "success": True,
+            "evidence": {"provider": "mock-flux", "image_url": "https://example.com/moon.png"},
+            "provider_reference": "mock-flux",
+            "image_url": "https://example.com/moon.png",
+            "prompt": prompt,
+            "engine": "mock-flux",
+            "file_size_bytes": 1024,
+        }
+
+    monkeypatch.setattr(VisualDiagramTool, "generate_ai_art_image", fake_generate_ai_art_image)
     service, _ = brain
     await memory.update_profile(
         "919876543210",
@@ -241,19 +256,37 @@ def test_dynamic_script_detection():
     assert m_manglish["script_mode"] == "manglish"
 
 
-async def test_image_generation_flux_styles():
+async def test_image_generation_flux_styles(monkeypatch):
+    import httpx
     from services.tools.diagram_tool import VisualDiagramTool
 
+    class _OfflineClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, *args, **kwargs):
+            raise httpx.ConnectError("offline")
+
+        async def get(self, *args, **kwargs):
+            raise httpx.ConnectError("offline")
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("services.tools.diagram_tool.httpx.AsyncClient", _OfflineClient)
     tool = VisualDiagramTool()
     res = await tool.generate_ai_art_image("cute cat anime wallpaper")
-    assert res["success"] is True
-    assert "image_url" in res
-    assert res["image_url"].startswith("http")
-    assert "pollinations" not in res["image_url"].lower()
-    assert res.get("engine") in {
-        "flux.1-schnell-hf",
-        "flux.1-schnell-nvidia",
-        "dall-e-3",
-        "procedural-fallback",
-    }
+    assert res["success"] is False
+    assert res["status"] == "failed"
+    assert res["evidence"] is None
+    assert not res.get("image_url")
 

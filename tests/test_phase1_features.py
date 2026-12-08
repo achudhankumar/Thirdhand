@@ -641,27 +641,9 @@ async def test_canada_postal_code_and_youtube_instagram_downloader(settings, mem
     )
     assert "Instagram" in ig["reply"] and "ddinstagram.com" in ig["reply"]
 
-    # Test 5-step interactive tap-button Movie Booking Wizard
+    # Movie booking returns honest unsupported status with official regional links
     s1 = await service.handle_interactive_turn("canada_uncle", "Book movie ticket")
-    assert len(s1["buttons"]) == 3
-    assert "Scotiabank" in s1["reply"]
-
-    s2 = await service.handle_interactive_turn("canada_uncle", "movie_th_1")
-    assert len(s2["buttons"]) == 3
-    assert "Coolie" in s2["reply"]
-
-    s3 = await service.handle_interactive_turn("canada_uncle", "movie_mv_1")
-    assert len(s3["buttons"]) == 3
-    assert "6:30 PM" in s3["reply"]
-
-    s4 = await service.handle_interactive_turn("canada_uncle", "movie_tm_1")
-    assert len(s4["buttons"]) == 3
-    assert "1 Seat" in s4["buttons"][0]["title"]
-
-    s5 = await service.handle_interactive_turn("canada_uncle", "movie_st_2")
-    assert len(s5["buttons"]) == 3
-    assert "G10, G11" in s5["reply"]
-
-    s6 = await service.handle_interactive_turn("canada_uncle", "movie_cf_prime")
-    assert "PRE-CHECKOUT PASS READY" in s6["reply"]
-    assert "G10, G11" in s6["reply"]
+    assert len(s1["buttons"]) == 2
+    assert "unsupported" in s1["reply"].lower()
+    assert "cineplex.com" in s1["reply"].lower()
+    assert "PRE-CHECKOUT PASS READY" not in s1["reply"]

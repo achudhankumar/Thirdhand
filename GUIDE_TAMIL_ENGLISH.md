@@ -2,7 +2,7 @@
 
 இந்த வெளியீடு Phase 1 பாதுகாப்பு மற்றும் நிலைத்தன்மை திருத்தங்கள் மட்டுமே. இது multi-tenant SaaS அல்லது முழுமையாகச் சான்றளிக்கப்பட்ட live booking சேவை அல்ல.
 
-Use Python 3.11–3.14. Run `START_THIRDHAND_WINDOWS.bat` on Windows or `./start_thirdhand_mac_linux.sh` on macOS/Linux after installing a supported Python. The launcher creates a private `.env.development`, binds to `127.0.0.1`, and uses separate local simulator storage.
+Use Python 3.11–3.14 with the single workspace `.venv` (`..\.venv` from `thirdhand-ai-agent/`). Install dependencies with `..\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt` (or `../.venv/bin/python` on macOS/Linux), run tests with `..\.venv\Scripts\python.exe -m pytest tests -q`, and start the local simulator from `thirdhand-ai-agent/` with `..\.venv\Scripts\python.exe run_thirdhand.py --local`. The launcher creates a private `.env.development`, binds to `127.0.0.1`, and uses separate local simulator storage.
 
 Open `http://127.0.0.1:8000/simulator`. Enter `SIMULATOR_TOKEN` from the private configuration file in the password field. அந்த token-ஐ பொது chat, screenshots அல்லது source control-ல் பகிர வேண்டாம். The launcher does not print secrets.
 

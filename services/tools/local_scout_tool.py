@@ -937,6 +937,9 @@ def _build_curated_recommendations(
         vlat = float(item.get("lat", latitude))
         vlng = float(item.get("lng", longitude))
         maps_url = f"https://www.google.com/maps/search/?api=1&query={vlat},{vlng}"
+        raw_hours = item.get("hours_status", "Check venue")
+        raw_cost = item.get("approx_cost", "Budget friendly")
+        raw_review = item.get("review_summary") or f"⭐ {item.get('rating', 4.5)}/5"
         enriched.append(
             {
                 "name": item.get("name", "Local Spot"),
@@ -945,21 +948,21 @@ def _build_curated_recommendations(
                 "formattedAddress": item.get("neighborhood", locality),
                 "rating": item.get("rating", 4.5),
                 "userRatingCount": item.get("user_ratings_total", 1200),
-                "review_summary": item.get("review_summary") or f"⭐ {item.get('rating', 4.5)}/5",
+                "rating_type": "sample_estimate",
+                "is_sample": True,
+                "review_summary": f"{raw_review} (sample/estimate, not live)",
                 "specialty_must_try": item.get("specialty_must_try", "Signature dishes"),
-                "approx_cost": item.get("approx_cost", "Budget friendly"),
-                "hours_status": item.get("hours_status", "Open now"),
+                "approx_cost": f"Est. {raw_cost}" if not str(raw_cost).startswith("Est.") else raw_cost,
+                "hours_status": f"Sample hours: {raw_hours}",
                 "vibe_type": item.get("vibe_type"),
                 "why_special": item.get("why_special"),
                 "caveat_warning": item.get("caveat_warning"),
                 "confidence_score": item.get("confidence_score"),
                 "googleMapsUri": maps_url,
                 "maps_url": maps_url,
-                "can_order_in_chat": bucket == "food",
+                "can_order_in_chat": False,
                 "direct_actions": [
-                    f"Reply 'Order food from {item.get('name', 'spot')}' to start an in-chat order"
-                    if bucket == "food"
-                    else f"Call or visit {item.get('name', 'spot')} in {item.get('neighborhood', locality)}",
+                    f"Call or visit {item.get('name', 'spot')} in {item.get('neighborhood', locality)}",
                     f"Exact Venue Pin: {maps_url}",
                 ],
             }
@@ -983,31 +986,43 @@ def format_in_chat_places(
     )
     surrounds = ", ".join((prof.get("surrounding_areas") or [locality])[:4])
     items = places_data.get("recommendations") or places_data.get("places") or []
+    is_sample = bool(
+        places_data.get("is_sample")
+        or "Sample" in str(places_data.get("source", ""))
+    )
 
     if lang == "tamil":
         header = (
-            f"🍽️ *உங்கள் Pincode `{pin}` ({locality}) மற்றும் சுற்றியுள்ள பகுதிகளில் ({surrounds}) சிறந்த இடங்கள்:*\n"
+            f"🍽️ *உங்கள் Pincode `{pin}` ({locality}) மற்றும் சுற்றியுள்ள பகுதிகளில் ({surrounds}) இடங்கள்:*\n"
             if pin
-            else f"🍽️ *{locality} பகுதியில் உங்களுக்கான சிறந்த பரிந்துரைகள்:*\n"
+            else f"🍽️ *{locality} பகுதியில் பரிந்துரைகள்:*\n"
         )
+        if is_sample:
+            header += "_(குறிப்பு: இது மாதிரி/மதிப்பீட்டுப் பட்டியல் மட்டுமே — நேரடி ரேட்டிங் மற்றும் நேரத்தை Google Maps-ல் சரிபார்க்கவும்)_\n"
     elif lang == "tanglish":
         header = (
-            f"🍽️ *Unga Pincode `{pin}` ({locality}) & surrounding areas-la sema food spots idho bro:*\n"
+            f"🍽️ *Unga Pincode `{pin}` ({locality}) & surrounding areas-la irukura spots:*\n"
             if pin
-            else f"🍽️ *{locality} area-la ungalukana best food spots idho bro:*\n"
+            else f"🍽️ *{locality} area-la irukura spots:*\n"
         )
+        if is_sample:
+            header += "_(Note: Sample/estimate directory only — live ratings & opening hours Google Maps-la verify pannunga)_\n"
     elif lang == "malayalam":
         header = (
-            f"🍽️ *നിങ്ങളുടെ പിൻകോഡ് `{pin}` ({locality}) അടുത്തുള്ള മികച്ച ഭക്ഷണശാലകൾ:*\n"
+            f"🍽️ *നിങ്ങളുടെ പിൻകോഡ് `{pin}` ({locality}) അടുത്തുള്ള ഭക്ഷണശാലകൾ:*\n"
             if pin
-            else f"🍽️ *{locality} അടുത്തുള്ള മികച്ച ഭക്ഷണശാലകൾ:*\n"
+            else f"🍽️ *{locality} അടുത്തുള്ള ഭക്ഷണശാലകൾ:*\n"
         )
+        if is_sample:
+            header += "_(ശ്രദ്ധിക്കുക: സാമ്പിൾ/ഏകദേശ പട്ടിക മാത്രം — തത്സമയ വിവരങ്ങൾക്ക് Google Maps പരിശോധിക്കുക)_\n"
     else:
         header = (
-            f"🍽️ *Top Recommended Spots near Pincode `{pin}` ({locality} · Surrounding: {surrounds}):*\n"
+            f"🍽️ *Suggested Spots near Pincode `{pin}` ({locality} · Surrounding: {surrounds}):*\n"
             if pin
-            else f"🍽️ *Top Recommended Spots near {locality}:*\n"
+            else f"🍽️ *Suggested Spots near {locality}:*\n"
         )
+        if is_sample:
+            header += "_(Note: Sample/estimate directory only — ratings, prices, and hours are not live data; verify on Google Maps)_\n"
 
     blocks = []
     for idx, p in enumerate(items[:5], 1):
@@ -1086,27 +1101,22 @@ def format_in_chat_places(
     if lang == "tamil":
         footer = (
             "\n\n✅ *நேரடி ஆக்‌ஷன் (Direct Actions):*\n"
-            '• இங்கேயே உணவு ஆர்டர் செய்ய: *"Order <உணவு பெயர்> from <உணவக பெயர்>"* என டைப் செய்யவும்.\n'
-            "• அல்லது மேலே உள்ள 📍 *Map Pin*-ஐ கிளிக் செய்து நேராக செல்லலாம்!"
+            "• மேலே உள்ள 📍 *Map Pin*-ஐ கிளிக் செய்து Google Maps-ல் நேரடி விவரங்களைப் பார்க்கலாம்!"
         )
     elif lang == "tanglish":
         footer = (
             "\n\n✅ *Direct Action Options:*\n"
-            '• Chat-laye direct-aa food order panna: *"Order <Dish> from <Restaurant Name>"* nu message anupunga bro.\n'
-            "• Illana mela irukura exact 📍 *Directions* link-a tap panni direct-aa reach aagalam!\n\n"
-            "Kandippa try panni paarunga bro, sema taste-ah irukkum! Vera edhavadhu help venuma?"
+            "• Mela irukura 📍 *Directions* link-a tap panni Google Maps-la live timings & reviews check pannalam!"
         )
     elif lang == "malayalam":
         footer = (
             "\n\n✅ *ഡയറക്റ്റ് ആക്ഷൻ (Direct Actions):*\n"
-            '• ഇവിടെ വെച്ചുതന്നെ ഭക്ഷണം ഓർഡർ ചെയ്യാൻ: *"Order <ഭക്ഷണത്തിന്റെ പേര്> from <റസ്റ്റോറന്റ് പേര്>"* എന്ന് അയക്കുക.\n'
-            "• അല്ലെങ്കിൽ മുകളിൽ നൽകിയിരിക്കുന്ന 📍 *മാപ്പ് പിൻ* വഴി നേരിട്ട് പോകാം!"
+            "• മുകളിൽ നൽകിയിരിക്കുന്ന 📍 *മാപ്പ് പിൻ* വഴി Google Maps-ൽ തത്സമയ വിവരങ്ങൾ പരിശോധിക്കാം!"
         )
     else:
         footer = (
             "\n\n✅ *Direct Action Options:*\n"
-            '• *Order In-Chat:* Reply *"Order <Dish> from <Restaurant Name>"* to start an instant food delivery checkout.\n'
-            "• *Navigate:* Tap any exact 📍 *Venue Pin* above to open the spot on Google Maps."
+            "• *Navigate:* Tap any 📍 *Venue Pin* above to verify live hours, ratings, and directions on Google Maps."
         )
 
     return header + "\n" + "\n\n".join(blocks) + footer
@@ -1166,9 +1176,9 @@ class LocalScoutTool(LocalTool):
                 if api_places:
                     return {
                         "source": "Google Places",
+                        "is_sample": False,
                         "places": api_places,
-                        "recommendations": curated,
-                        "note": "Return the Top 3 to 5 specific places directly in chat with Name, Neighborhood, Rating, Must-Try Specialty, Approx Cost, Hours, and Venue Pin. Never deflect with a bare map link.",
+                        "note": "Live Google Places results. Opening hours are provider reports; call to confirm.",
                     }
             except Exception:
                 pass
@@ -1176,13 +1186,15 @@ class LocalScoutTool(LocalTool):
         prof = profile or {}
         lang = prof.get("language") or "english"
         result = {
-            "source": "Thirdhand Local Scout (Pincode & Neighborhood Verified Directory)",
+            "source": "Sample/Estimate Local Directory (Google Places API not configured or unavailable)",
+            "is_sample": True,
+            "note": "Sample/estimate directory only. Ratings, review counts, prices, and opening hours are not live data; verify on Google Maps.",
             "pincode": prof.get("pincode", ""),
             "locality": prof.get("locality") or prof.get("place") or "",
             "surrounding_areas": prof.get("surrounding_areas", []),
             "places": curated,
             "recommendations": curated,
-            "instruction": "Present these Top 3 to 5 places directly inside the WhatsApp chat in the user's selected language with Name & Neighborhood, Rating, Must-Try Dishes & Cost, Operating Hours, and Direct Action Options. Never tell the user to search Google Maps themselves.",
+            "instruction": "Present these sample/estimate suggestions clearly labeled as Sample/Estimate (not live ratings or live opening hours).",
         }
         result["formatted_in_chat"] = format_in_chat_places(
             result, lang=lang, profile=prof

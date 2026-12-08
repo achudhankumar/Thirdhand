@@ -147,37 +147,27 @@ class AutonomousCommerceAgent:
         query: str,
         session_data: dict[str, Any],
         user_lang: str,
-        eta: str = "10–15 Mins",
+        eta: str = "",
     ) -> dict[str, Any]:
-        """Perform real background automation with verified restaurant name and live cart link."""
-        from services.tools.live_web_browser_engine import LiveWebBrowserEngine
+        """Attempt live cart automation and honestly report unsupported/failed status."""
+        from services.tools.live_web_browser_engine import (
+            LiveWebBrowserEngine,
+            build_platform_handoff_url,
+        )
 
         platform_id = platform.get("platform_id", "zomato")
         platform_name = platform.get("name", "Store")
         icon = platform.get("icon", "🛒")
-        account_name = session_data.get("account_name", "Verified Account")
 
         items_detected = self._extract_items_from_query(query)
-        if not items_detected:
-            items_detected = [{"name": "Special Chicken Biryani", "price": 280, "qty": 1}]
+        primary_dish = items_detected[0]["name"] if items_detected else query.strip()
 
-        primary_dish = items_detected[0]["name"]
-        
-        # Real restaurant selection for user's location (Trichy Thillai Nagar / Central)
+        chosen_shop = ""
         if any(w in query.casefold() for w in ("kannappa", "கண்ணப்பா")):
-            chosen_shop = "Kannappa Chettinad Restaurant (Cantonment)"
-            shop_rating = "⭐ 4.5/5 (5,120+ reviews)"
-            shop_url = "https://www.zomato.com/tiruchirappalli/kannappa-cantonment/order"
+            chosen_shop = "Kannappa Chettinad Restaurant"
         elif any(w in query.casefold() for w in ("hyderabad", "ஹைதராபாத்")):
-            chosen_shop = "SS Hyderabad Biryani (Thillai Nagar Main Rd)"
-            shop_rating = "⭐ 4.4/5 (2,890+ reviews)"
-            shop_url = "https://www.zomato.com/tiruchirappalli/ss-hyderabad-biryani-thillai-nagar/order"
-        else:
-            chosen_shop = "Banana Leaf AC Restaurant (Thillai Nagar Main Rd)"
-            shop_rating = "⭐ 4.5/5 (3,650+ reviews)"
-            shop_url = "https://www.zomato.com/tiruchirappalli/banana-leaf-thillai-nagar/order"
+            chosen_shop = "SS Hyderabad Biryani"
 
-        # Execute live browser session
         live_res = await LiveWebBrowserEngine.execute_live_cart_automation(
             user_id=user_id,
             platform_id=platform_id,
@@ -185,59 +175,43 @@ class AutonomousCommerceAgent:
             dish_name=primary_dish,
         )
 
-        item_subtotal = sum(i["price"] * i["qty"] for i in items_detected)
-        delivery_fee = 0 if item_subtotal >= 299 else 35
-        taxes_and_packaging = 25
-        grand_total = item_subtotal + delivery_fee + taxes_and_packaging
+        status = live_res.get("status")
+        if status not in {"failed", "unsupported"}:
+            status = "unsupported"
+        error_detail = live_res.get("error") or (
+            f"Automated live cart checkout is not supported on {platform_name}."
+        )
+        handoff_url = live_res.get("handoff_url") or build_platform_handoff_url(
+            platform_id, dish_name=primary_dish, restaurant_name=chosen_shop
+        )
 
-        items_breakdown = "\n".join(
-            f"• *{i['name']}* x{i['qty']} — ₹{i['price'] * i['qty']}" for i in items_detected
+        items_list = "\n".join(
+            f"• *{i['name']}* × {i['qty']}" for i in items_detected
         )
 
         if user_lang in {"tamil", "tanglish"}:
             body = (
-                f"{icon} *{platform_name} லைவ் கார்ட் தயார்! (Live Cart Ready)*\n"
+                f"{icon} *{platform_name} — நேரடி கார்ட் தானியங்கி சேவை இல்லை ({status.title()})*\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"🏨 *தேர்ந்தெடுக்கப்பட்ட உணவகம்:* *{chosen_shop}*\n"
-                f"   ({shop_rating} • திருச்சி தில்லை நகர்)\n"
-                f"👤 *கணக்கு:* {account_name}\n"
-                f"⚡ *எதிர்பார்க்கப்படும் நேரம்:* {eta}\n"
-                f"🧹 *கார்ட் நிலை:* பழைய கார்ட் அழிக்கப்பட்டு புதிய உணவு சேர்க்கப்பட்டது.\n\n"
-                f"🍲 *கார்ட்டில் உள்ள உணவு:* \n"
-                f"{items_breakdown}\n\n"
-                f"💵 *உணவு விலை:* ₹{item_subtotal}\n"
-                f"🚚 *டெலிவரி கட்டணம்:* ₹{delivery_fee} {'(இலவசம்)' if delivery_fee == 0 else ''}\n"
-                f"🧾 *வரி & பார்சல் கட்டணம்:* ₹{taxes_and_packaging}\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"💰 *மொத்தத் தொகை (Grand Total):* *₹{grand_total}*\n\n"
-                f"🔗 *நேரடி லைவ் கார்ட் லிங்க் (1-Click Open in App):*\n"
-                f"{shop_url}\n\n"
-                f"👉 மேலே உள்ள லிங்கைத் தொட்டால் உங்கள் போனில் உள்ள {platform_name} ஆப்பில் கார்ட் நேரடியாகத் திறக்கும்!"
+                f"⚠️ *நிலை:* {platform_name} ஆப்பில் தானாக கார்ட் சேர்க்கவோ அல்லது ஆர்டர் செய்யவோ தற்போதைய ஒருங்கிணைப்பில் ஆதரவு இல்லை.\n"
+                f"📝 *விவரம்:* {error_detail}\n\n"
+                f"🍲 *நீங்கள் கேட்ட பொருட்கள்:*\n{items_list}\n\n"
+                f"🔗 *அதிகாரப்பூர்வ {platform_name} தளத்தில் தேட / ஆர்டர் செய்ய:*\n"
+                f"{handoff_url}"
             )
         else:
             body = (
-                f"{icon} *{platform_name} Live Cart Ready!*\n"
+                f"{icon} *{platform_name} — Live Cart Automation {status.title()}*\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"🏨 *Selected Restaurant:* *{chosen_shop}*\n"
-                f"   ({shop_rating} • Trichy Thillai Nagar)\n"
-                f"👤 *Account:* {account_name}\n"
-                f"⚡ *Estimated Delivery:* {eta}\n"
-                f"🧹 *Cart Status:* Old cart cleared & fresh dish added.\n\n"
-                f"🍲 *Items Added:* \n"
-                f"{items_breakdown}\n\n"
-                f"💵 *Items Total:* ₹{item_subtotal}\n"
-                f"🚚 *Delivery Charge:* ₹{delivery_fee}\n"
-                f"🧾 *Taxes & Packaging:* ₹{taxes_and_packaging}\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"💰 *Grand Total:* *₹{grand_total}*\n\n"
-                f"🔗 *Direct Live Cart Link (1-Click App Open):*\n"
-                f"{shop_url}\n\n"
-                f"👉 Tap the link above to view your synchronized cart in your {platform_name} app!"
+                f"⚠️ *Status:* Thirdhand AI cannot automatically add items to a live {platform_name} cart or place orders.\n"
+                f"📝 *Details:* {error_detail}\n\n"
+                f"🍲 *Requested Items:*\n{items_list}\n\n"
+                f"🔗 *Open Official {platform_name} Search:*\n"
+                f"{handoff_url}"
             )
 
         buttons = [
-            {"id": f"confirm_cod_{platform_id}", "title": "💵 Confirm COD Order"[:20]},
-            {"id": f"open_cart_{platform_id}", "title": "🛒 Open App Cart"[:20]},
+            {"id": "Search a good food spot near me", "title": "🍽️ Food Spots"},
             {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
         ]
 
@@ -245,55 +219,51 @@ class AutonomousCommerceAgent:
             "reply": body,
             "buttons": buttons,
             "platform_id": platform_id,
-            "status": "ready_for_checkout",
-            "order_summary": {
-                "restaurant": chosen_shop,
-                "items": items_detected,
-                "total": grand_total,
-                "platform": platform_name,
-                "cart_url": shop_url,
-            },
+            "status": status,
+            "evidence": None,
+            "provider_reference": None,
+            "error": error_detail,
+            "handoff_url": handoff_url,
         }
 
     def _extract_items_from_query(self, query: str) -> list[dict[str, Any]]:
-        """Identify products and food dishes mentioned in message."""
+        """Identify products and food dishes mentioned in message (without fabricated prices)."""
         q = query.casefold()
         items = []
 
         # Food Dishes (Zomato / Swiggy / Restaurants)
         if any(w in q for w in ("chicken biryani", "சிக்கன் பிரியாணி", "mutton biryani", "மட்டன் பிரியாணி", "biryani", "பிரியாணி")):
-            dish_name = "Special Mutton Biryani" if any(w in q for w in ("mutton", "மட்டன்")) else "Special Chicken Biryani"
-            items.append({"name": dish_name, "price": 280, "qty": 1})
+            dish_name = "Mutton Biryani" if any(w in q for w in ("mutton", "மட்டன்")) else "Chicken Biryani"
+            items.append({"name": dish_name, "qty": 1})
         if any(w in q for w in ("parotta", "பரோட்டா", "porotta", "salna")):
-            items.append({"name": "Malabar Parotta (3 pcs) & Chicken Salna", "price": 120, "qty": 1})
+            items.append({"name": "Parotta & Salna", "qty": 1})
         if any(w in q for w in ("fried rice", "ப்ரைட் ரைஸ்", "noodles", "நூடுல்ஸ்")):
-            items.append({"name": "Egg Chicken Fried Rice", "price": 190, "qty": 1})
+            items.append({"name": "Fried Rice / Noodles", "qty": 1})
         if any(w in q for w in ("pizza", "பீட்சா", "burger", "பர்கர்")):
-            items.append({"name": "Crispy Veg / Chicken Burger Combo", "price": 220, "qty": 1})
+            items.append({"name": "Pizza / Burger", "qty": 1})
         if any(w in q for w in ("dosa", "தோசை", "idli", "இட்லி")):
-            items.append({"name": "Ghee Roast Masala Dosa & Sambar", "price": 110, "qty": 1})
+            items.append({"name": "Dosa / Idli", "qty": 1})
         if any(w in q for w in ("coffee", "காபி", "tea", "டீ")):
-            items.append({"name": "Special Degree Filter Coffee (Hot)", "price": 40, "qty": 2})
+            items.append({"name": "Filter Coffee / Tea", "qty": 1})
 
         # Groceries & Quick-Commerce
         if any(w in q for w in ("milk", "பால்", "paal", "nandini", "amul")):
-            items.append({"name": "Fresh Cow Milk (1L)", "price": 34, "qty": 1})
+            items.append({"name": "Milk (1L)", "qty": 1})
         if any(w in q for w in ("bread", "பிரெட்")):
-            items.append({"name": "Whole Wheat Bread (400g)", "price": 45, "qty": 1})
+            items.append({"name": "Bread", "qty": 1})
         if any(w in q for w in ("egg", "முட்டை")):
-            items.append({"name": "Farm Fresh Eggs (6 pcs)", "price": 42, "qty": 1})
+            items.append({"name": "Eggs", "qty": 1})
         if any(w in q for w in ("curd", "தயிர")):
-            items.append({"name": "Fresh Curd (500g)", "price": 38, "qty": 1})
+            items.append({"name": "Curd", "qty": 1})
         if any(w in q for w in ("chips", "snack", "lays", "குர்குரே")):
-            items.append({"name": "Crispy Potato Chips", "price": 20, "qty": 2})
+            items.append({"name": "Potato Chips / Snacks", "qty": 1})
 
         # Electronics & Apparel
         if any(w in q for w in ("earbuds", "headphone", "boat", "oneplus")):
-            items.append({"name": "boAt Airdopes 141 ANC", "price": 1499, "qty": 1})
+            items.append({"name": "Wireless Earbuds", "qty": 1})
         if any(w in q for w in ("shoe", "shoes", "running")):
-            items.append({"name": "Running Sports Shoes", "price": 899, "qty": 1})
+            items.append({"name": "Running Sports Shoes", "qty": 1})
 
-        # If items still empty, try to salvage dish name from query
         if not items:
             import re
             clean_q = re.sub(
@@ -301,9 +271,6 @@ class AutonomousCommerceAgent:
                 "",
                 query,
             ).strip()
-            if clean_q and len(clean_q) >= 3:
-                items.append({"name": clean_q.title(), "price": 260, "qty": 1})
-            else:
-                items.append({"name": "Special Chicken Biryani", "price": 280, "qty": 1})
+            items.append({"name": clean_q.title() if clean_q and len(clean_q) >= 3 else "Requested Item", "qty": 1})
 
         return items

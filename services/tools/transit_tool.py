@@ -93,56 +93,56 @@ KNOWN_TRAINS = {
         "train_no": "12606",
         "train_name": "Pallavan Superfast Express",
         "route": "Karaikudi (KKDI) → Tiruchirappalli (TPJ) → Chennai Egmore (MS)",
-        "current_station": "Tiruchirappalli Junction (TPJ) / Villupuram (VM)",
-        "status": "Running On Time",
-        "delay_minutes": 0,
-        "departure_tpj": "06:30",
-        "arrival_ms": "12:15",
-        "classes": "CC (₹535), 2S (₹165)",
+        "current_station": "Unknown — static timetable sample only",
+        "status": "Sample/Static Timetable Only (Live status unavailable)",
+        "delay_minutes": None,
+        "departure_tpj": "06:30 (sample)",
+        "arrival_ms": "12:15 (sample)",
+        "classes": "CC (~₹535 est.), 2S (~₹165 est.)",
     },
     "12605": {
         "train_no": "12605",
         "train_name": "Pallavan Superfast Express",
         "route": "Chennai Egmore (MS) → Tiruchirappalli (TPJ) → Karaikudi (KKDI)",
-        "current_station": "Chengalpattu (CGL) / Villupuram (VM)",
-        "status": "Running On Time",
-        "delay_minutes": 0,
-        "departure_ms": "15:45",
-        "arrival_tpj": "21:10",
-        "classes": "CC (₹535), 2S (₹165)",
+        "current_station": "Unknown — static timetable sample only",
+        "status": "Sample/Static Timetable Only (Live status unavailable)",
+        "delay_minutes": None,
+        "departure_ms": "15:45 (sample)",
+        "arrival_tpj": "21:10 (sample)",
+        "classes": "CC (~₹535 est.), 2S (~₹165 est.)",
     },
     "20666": {
         "train_no": "20666",
         "train_name": "Tirunelveli - Chennai Egmore Vande Bharat Express",
         "route": "Tirunelveli (TEN) → Madurai (MDU) → Trichy (TPJ) → Chennai Egmore (MS)",
-        "current_station": "Tiruchirappalli Junction (TPJ)",
-        "status": "Running On Time",
-        "delay_minutes": 0,
-        "departure_tpj": "09:55",
-        "arrival_ms": "13:50",
-        "classes": "CC (₹1,050), EC (₹1,980)",
+        "current_station": "Unknown — static timetable sample only",
+        "status": "Sample/Static Timetable Only (Live status unavailable)",
+        "delay_minutes": None,
+        "departure_tpj": "09:55 (sample)",
+        "arrival_ms": "13:50 (sample)",
+        "classes": "CC (~₹1,050 est.), EC (~₹1,980 est.)",
     },
     "12636": {
         "train_no": "12636",
         "train_name": "Vaigai Superfast Express",
         "route": "Madurai (MDU) → Tiruchirappalli (TPJ) → Chennai Egmore (MS)",
-        "current_station": "Tiruchirappalli Junction (TPJ)",
-        "status": "Running On Time",
-        "delay_minutes": 0,
-        "departure_tpj": "09:30",
-        "arrival_ms": "14:30",
-        "classes": "CC (₹560), 2S (₹175)",
+        "current_station": "Unknown — static timetable sample only",
+        "status": "Sample/Static Timetable Only (Live status unavailable)",
+        "delay_minutes": None,
+        "departure_tpj": "09:30 (sample)",
+        "arrival_ms": "14:30 (sample)",
+        "classes": "CC (~₹560 est.), 2S (~₹175 est.)",
     },
     "12638": {
         "train_no": "12638",
         "train_name": "Pandian Superfast Express",
         "route": "Madurai (MDU) → Tiruchirappalli (TPJ) → Chennai Egmore (MS)",
-        "current_station": "Tiruchirappalli Junction (TPJ)",
-        "status": "Running On Time",
-        "delay_minutes": 0,
-        "departure_tpj": "23:45",
-        "arrival_ms": "05:15",
-        "classes": "SL (₹285), 3A (₹740), 2A (₹1,030), 1A (₹1,720)",
+        "current_station": "Unknown — static timetable sample only",
+        "status": "Sample/Static Timetable Only (Live status unavailable)",
+        "delay_minutes": None,
+        "departure_tpj": "23:45 (sample)",
+        "arrival_ms": "05:15 (sample)",
+        "classes": "SL (~₹285 est.), 3A (~₹740 est.), 2A (~₹1,030 est.), 1A (~₹1,720 est.)",
     },
 }
 
@@ -216,25 +216,28 @@ class TransitTool:
                 raise UpstreamError("Railway provider could not fulfill this query")
             return {"source": "RapidAPI IRCTC", "data": data.get("data", data)}
 
-        # Rich Indian Railways Timetable & Live Schedule Reference when RapidAPI key is not set
+        # Sample/Static Timetable fallback when RapidAPI key is not set
         if "liveTrainStatus" in path:
             tno = params.get("trainNo", "12606")
             info = KNOWN_TRAINS.get(
                 tno,
                 {
                     "train_no": tno,
-                    "train_name": f"Indian Railways Express #{tno}",
-                    "route": "Southern / Indian Railways Mainline",
-                    "current_station": "En Route (Scheduled Timetable Reference)",
-                    "status": "Scheduled / On Time",
-                    "delay_minutes": 0,
-                    "classes": "2S, SL, 3A, 2A, CC",
+                    "train_name": f"Indian Railways Express #{tno} (Sample)",
+                    "route": "Southern / Indian Railways Mainline (Sample)",
+                    "current_station": "Unknown — static timetable sample only",
+                    "status": "Sample/Static Timetable Only (Live status unavailable)",
+                    "delay_minutes": None,
+                    "classes": "2S, SL, 3A, 2A, CC (estimate)",
                 },
             )
             return {
-                "source": "Indian Railways NTES & Timetable Reference",
+                "source": "Sample/Static Indian Railways Timetable (RapidAPI IRCTC not configured)",
+                "is_sample": True,
+                "note": "Sample/estimate timetable only. Live running status and delays are unavailable; verify on NTES/IRCTC.",
                 "data": {
                     **info,
+                    "is_sample": True,
                     "live_tracking_url": f"https://www.confirmtkt.com/train-running-status/{tno}",
                     "ntes_official_url": "https://enquiry.indianrail.gov.in/mntes/",
                 },
@@ -243,10 +246,13 @@ class TransitTool:
         if "getPNRStatus" in path:
             pnr = params.get("pnrNumber", "")
             return {
-                "source": "IRCTC PNR Inquiry Helper",
+                "source": "IRCTC PNR Inquiry Handoff (RapidAPI IRCTC not configured)",
+                "is_sample": True,
+                "status": "unsupported",
+                "note": "Live PNR status is unavailable without RapidAPI IRCTC credentials; verify on official IRCTC/ConfirmTkt links.",
                 "data": {
                     "pnr": pnr,
-                    "chart_status": "Verify Live Chart & Coach/Berth Status via ConfirmTkt / IRCTC",
+                    "chart_status": "Live PNR check unavailable — verify on ConfirmTkt / IRCTC",
                     "direct_pnr_check_url": f"https://www.confirmtkt.com/pnr-status?pnr={pnr}",
                     "irctc_url": "https://www.indianrail.gov.in/enquiry/PNR/PnrEnquiry.html",
                 },
@@ -298,7 +304,9 @@ class TransitTool:
             },
         ]
         return {
-            "source": "Southern Railway / IRCTC Express Timetable",
+            "source": "Sample/Estimate Southern Railway Timetable (RapidAPI IRCTC not configured)",
+            "is_sample": True,
+            "note": "Sample schedule and estimated fares only. Verify live seat availability and fares on IRCTC.",
             "origin": orig,
             "destination": dest,
             "date": jdate,
@@ -360,7 +368,9 @@ class TransitTool:
             }
 
         return {
-            "source": "TNSTC / SETC & Intercity Bus Schedule Directory",
+            "source": "Sample/Estimate Intercity Bus Directory (Google Routes API not configured)",
+            "is_sample": True,
+            "note": "Sample/estimate schedules and fares only; not live bus availability.",
             "origin": origin,
             "destination": destination,
             "date": travel_date,
@@ -441,7 +451,9 @@ class TransitTool:
             {"q": f"Flights from {origin} to {destination} on {travel_date}"}
         )
         return {
-            "source": "Thirdhand Aviation Schedule Directory",
+            "source": "Sample/Estimate Flight Schedule Directory (Amadeus API not configured)",
+            "is_sample": True,
+            "note": "Sample/estimate schedules and fares only; not live fares or seat availability.",
             "origin": origin,
             "destination": destination,
             "date": travel_date,

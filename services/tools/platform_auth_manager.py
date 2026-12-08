@@ -218,6 +218,8 @@ class PlatformAuthManager:
         session = user_platforms.get(platform_id)
         if not session or not session.get("is_authenticated"):
             return False
+        if not session.get("cookies") and not session.get("auth_token"):
+            return False
         # Optional expiry check
         expires_at = session.get("expires_at")
         if expires_at:
@@ -245,6 +247,8 @@ class PlatformAuthManager:
         phone: str = "",
     ) -> None:
         """Store verified session token / cookies after user logs in."""
+        if not cookies and not auth_token:
+            raise ValueError("Verified cookies or auth_token required to save a platform session.")
         store = _load_auth_store()
         if str(user_id) not in store:
             store[str(user_id)] = {}
@@ -311,7 +315,6 @@ class PlatformAuthManager:
 
         buttons = [
             {"id": f"auth_login_{platform_meta.get('platform_id')}", "title": f"🔑 {platform_name} Login"[:20]},
-            {"id": f"auth_mock_demo_{platform_meta.get('platform_id')}", "title": "⚡ Quick Test (Demo)"[:20]},
             {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
         ]
         return {
@@ -319,4 +322,6 @@ class PlatformAuthManager:
             "buttons": buttons,
             "platform_id": platform_meta.get("platform_id"),
             "status": "awaiting_login",
+            "evidence": None,
+            "provider_reference": None,
         }

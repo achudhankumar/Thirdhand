@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 import httpx
 
+from services.capabilities import make_action_result
+
 logger = logging.getLogger(__name__)
 
 DIAGRAM_CACHE_DIR = Path("data/generated_diagrams")
@@ -139,13 +141,21 @@ class VisualDiagramTool:
             image_url = f"https://mermaid.ink/img/{base64.b64encode(code_or_spec.strip().encode()).decode()}"
 
         filepath.write_bytes(image_bytes)
-        return {
-            "success": True,
-            "title": title,
-            "file_path": str(filepath.resolve()),
-            "file_size_bytes": len(image_bytes),
-            "image_url": image_url,
-        }
+        provider_ref = "quickchart" if dtype in {"chart", "graph_chart", "plot"} else "mermaid"
+        resolved_path = str(filepath.resolve())
+        return make_action_result(
+            status="success",
+            evidence={
+                "file_path": resolved_path,
+                "file_size_bytes": len(image_bytes),
+                "image_url": image_url,
+            },
+            provider_reference=provider_ref,
+            title=title,
+            file_path=resolved_path,
+            file_size_bytes=len(image_bytes),
+            image_url=image_url,
+        )
 
     async def synthesize_cinematic_prompt(self, clean_prompt: str, detected_style: str) -> str:
         """Autonomously expands user prompt into a DALL-E 3 / Midjourney v6 tier cinematic master prompt via Gemini."""
@@ -199,11 +209,10 @@ class VisualDiagramTool:
         Tier 1: Hugging Face FLUX.1-schnell Inference API (if hf_token available)
         Tier 2: NVIDIA NIM FLUX.1-schnell API (if nvidia_api_key available)
         Tier 3: OpenAI DALL-E 3 (if openai_api_key available)
-        Tier 4: Procedural PIL Graphic Fallback (100% offline uptime)
+        Tier 4: Direct FLUX.1 Neural Inference
+        Returns honest status='failed' and success=False if all real providers fail.
         """
         import asyncio
-
-        from PIL import Image, ImageDraw
 
         clean_prompt = prompt.strip()
 
@@ -252,7 +261,7 @@ class VisualDiagramTool:
 
         image_bytes = b""
         image_url = ""
-        engine = "procedural-fallback"
+        engine = "none"
 
         # Tier 1: Hugging Face FLUX.1-schnell Inference API (if hf_token configured)
         hf_token = getattr(self.settings, "hf_token", None)
@@ -407,38 +416,40 @@ class VisualDiagramTool:
                 if own_client and http is not None:
                     await http.aclose()
 
-        # Tier 5: Procedural Graphic Fallback (100% offline guaranteed)
-        if not image_bytes and not filepath.exists():
-            try:
-                img = Image.new("RGB", (width, height), color=(20, 24, 39))
-                draw = ImageDraw.Draw(img)
-                # Draw atmospheric gradient background
-                for y in range(height):
-                    ratio = y / height
-                    r = int(20 + 40 * ratio)
-                    g = int(24 + 10 * ratio)
-                    b = int(39 + 70 * ratio)
-                    draw.line([(0, y), (width, y)], fill=(r, g, b))
-                # Add title & prompt text
-                draw.text((60, 80), "THIRDHAND AI • FLUX STUDIO", fill=(147, 197, 253))
-                draw.text((60, 140), clean_prompt[:80], fill=(255, 255, 255))
-                img.save(filepath, "JPEG", quality=90)
-                image_bytes = filepath.read_bytes()
-                image_url = f"{base_url}/media/{filename}"
-                engine = "procedural-fallback"
-            except Exception as exc:
-                logger.error("Procedural image generation failed: %s", exc)
+        if not image_bytes:
+            return make_action_result(
+                status="failed",
+                evidence=None,
+                provider_reference=None,
+                error="All AI image generation providers failed or are unconfigured.",
+                message="Unable to generate AI image because no image generation provider succeeded.",
+                engine="none",
+                prompt=clean_prompt,
+                style=detected_style,
+                enhanced_prompt=enhanced_prompt,
+                image_url="",
+                file_path=None,
+                file_size_bytes=0,
+            )
 
-        return {
-            "success": True,
-            "engine": engine,
-            "prompt": clean_prompt,
-            "style": detected_style,
-            "enhanced_prompt": enhanced_prompt,
-            "image_url": image_url,
-            "file_path": str(filepath.resolve()) if filepath.exists() else None,
-            "file_size_bytes": len(image_bytes),
-        }
+        resolved_path = str(filepath.resolve()) if filepath.exists() else None
+        return make_action_result(
+            status="success",
+            evidence={
+                "engine": engine,
+                "image_url": image_url,
+                "file_path": resolved_path,
+                "file_size_bytes": len(image_bytes),
+            },
+            provider_reference=engine,
+            engine=engine,
+            prompt=clean_prompt,
+            style=detected_style,
+            enhanced_prompt=enhanced_prompt,
+            image_url=image_url,
+            file_path=resolved_path,
+            file_size_bytes=len(image_bytes),
+        )
 
     @classmethod
     def generate_mirage_card(

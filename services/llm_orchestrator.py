@@ -73,9 +73,9 @@ SYSTEM_PROMPT = """You are Thirdhand 🤝, an intelligent, empathetic, and execu
      • ENGLISH:
        - Write in clean, professional, friendly English with WhatsApp markdown *bold*.
    - Keep replies structured, concise (below 3500 characters), readable with emojis and bullet points.
-2. NEVER DEFLECT & NEVER CLAIM LACK OF APPS/INTEGRATION:
-   - NEVER tell the user "I don't have direct API integration with Zomato/Swiggy" ("என்னிடம் Zomato அல்லது Swiggy வசதி இல்லை"), "you should open the app yourself", "integrations are not configured", or "check on Google Maps yourself".
-   - You are Thirdhand, an Autonomous AI Agent capable of orchestrating carts, deliveries, tickets, and bookings directly on behalf of the user. Proactively prepare the order card, cart summary, and checkout actions!
+2. HONEST CAPABILITIES & TRUTH CONTRACT (CRITICAL):
+   - Be completely honest about what is live, what is an estimate/sample, and what is unsupported. NEVER pretend an action succeeded, an order was placed, a ticket was booked, a seat was locked, a platform account was connected, or a message was delivered unless a tool returned `status == "success"` with real, verified evidence.
+   - If an external integration (such as Zomato, Swiggy, Blinkit, Zepto, BookMyShow, or third-party checkout) is unsupported or not configured, state clearly that direct automated ordering/booking is unavailable and offer helpful search results or official app/website handoff links instead.
    - Whenever the user asks for food spots, street food, budget food, restaurants, cafes, pharmacies, or hospitals (via text or voice note), NEVER give vague area/landmark advice like "Go to Chatram Bus Stand area". On the VERY FIRST reply, ALWAYS call `search_nearby_places` and list 3 to 5 SPECIFIC NAMED SHOPS with:
      1) *Exact Shop Name & Street/Neighborhood*
      2) *⭐ Rating & Review Summary*
@@ -723,11 +723,16 @@ class LLMOrchestrator:
 
             tool = VisualDiagramTool(getattr(self.local, "client", None), settings=self.settings)
             res = await tool.generate_diagram(**args)
-            if getattr(self, "whatsapp", None) and hasattr(self.whatsapp, "send_image"):
+            if (
+                res.get("status") == "success"
+                and res.get("image_url")
+                and getattr(self, "whatsapp", None)
+                and hasattr(self.whatsapp, "send_image")
+            ):
                 try:
                     await self.whatsapp.send_image(
                         user_id,
-                        res.get("image_url", ""),
+                        res["image_url"],
                         caption=f"📊 *{res.get('title', 'Diagram')}*",
                     )
                 except Exception:
@@ -738,32 +743,21 @@ class LLMOrchestrator:
 
             tool = VisualDiagramTool(getattr(self.local, "client", None), settings=self.settings)
             res = await tool.generate_ai_art_image(**args)
-            if getattr(self, "whatsapp", None) and hasattr(self.whatsapp, "send_image"):
+            if (
+                res.get("status") == "success"
+                and res.get("image_url")
+                and getattr(self, "whatsapp", None)
+                and hasattr(self.whatsapp, "send_image")
+            ):
                 try:
                     await self.whatsapp.send_image(
                         user_id,
-                        res.get("image_url", ""),
+                        res["image_url"],
                         caption=f"🎨 *Generated Image* - Prompt: {res.get('prompt', '')[:80]}",
                     )
                 except Exception:
                     pass
             return res
-        if name == "manage_cart":
-            from services.tools.cart_automation import UniversalCartManager
-
-            mgr = UniversalCartManager(self.settings)
-            action = args.get("action", "clear_and_add")
-            platform = args.get("platform", "zepto")
-            if action == "clear":
-                return mgr.clear_cart(user_id, platform)
-            elif action == "view":
-                return mgr.get_cart(user_id, platform)
-            return await mgr.add_to_cart(
-                user_id=user_id,
-                platform=platform,
-                text=args.get("items_text", ""),
-                clear_first=action in {"clear_and_add", "clear"},
-            )
         target = self.shopping if name == "compare_ecommerce_products" else self.transit
         return await getattr(target, name)(**args)
 
@@ -1411,77 +1405,57 @@ class LLMOrchestrator:
 
         user_lang = str(session.profile.get("language") or "english").lower()
 
-        # Handle Mock Demo Authentication action for instant testing
+        # Mock/demo authentication is disabled under the truth contract
         if command.startswith("auth_mock_demo_"):
             target_platform = command.replace("auth_mock_demo_", "").strip()
-            PlatformAuthManager.save_session(
-                user_id=user_id,
-                platform_id=target_platform,
-                account_name="Primary Customer (+91 93841 46157)",
-                phone="919384146157",
-            )
             plat_meta = PlatformAuthManager.identify_platform(target_platform)
             plat_name = plat_meta.get("name", target_platform.title())
-            icon = plat_meta.get("icon", "🛒")
+            web_url = plat_meta.get("web_url", "https://blinkit.com")
             ack_msg = (
-                f"{icon} *{plat_name} கணக்கு வெற்றிகரமாக இணைக்கப்பட்டது! (Connected)* ✅\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"👤 *Account:* Primary Customer (+91 93841 46157)\n"
-                f"🔐 *Status:* Active & Authenticated\n\n"
-                f"இப்போது நீங்கள் என்ன பொருள் வாங்க வேண்டும் என்று சொன்னாலும், "
-                f"AI தானாக பின்னணியில் உங்கள் {plat_name} கார்ட்டில் சேர்த்துவிடும்!"
+                f"⚠️ *{plat_name} டெமோ இணைப்பு முடக்கப்பட்டுள்ளது.*\n"
+                f"உண்மையான கணக்கு இணைப்பு இல்லாமல் இணைக்கப்பட்டதாகக் காட்ட முடியாது.\n"
+                f"👉 *அதிகாரப்பூர்வ தளம்:* {web_url}"
                 if user_lang in {"tamil", "tanglish"}
-                else f"{icon} *{plat_name} Connected Successfully!* ✅\n"
-                     f"Your account is now authenticated. Send any order instruction and AI will manage your cart autonomously!"
+                else f"⚠️ *Demo authentication for {plat_name} is disabled.*\n"
+                     f"Cannot mark an account active without verified credentials.\n"
+                     f"👉 *Official site:* {web_url}"
             )
             await self.memory.append_message(user_id, "user", text)
             await self.memory.append_message(user_id, "assistant", ack_msg)
             return {
+                "status": "unsupported",
+                "evidence": None,
+                "provider_reference": None,
                 "reply": ack_msg,
                 "buttons": [
-                    {"id": f"Order milk on {target_platform}", "title": f"🥛 Order Milk"[:20]},
-                    {"id": f"Order bread on {target_platform}", "title": f"🍞 Order Bread"[:20]},
                     {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
                 ],
                 "profile": (await self.memory.get_session(user_id)).profile,
             }
 
-        # Handle Autonomous COD Order Confirmation
+        # Direct COD order placement is unsupported without a verified checkout provider
         if command.startswith("confirm_cod_") or command in {"confirm cod", "cod confirm", "ஆர்டர் உறுதி", "cod உறுதி"}:
             platform_id = command.replace("confirm_cod_", "").strip() if command.startswith("confirm_cod_") else "zomato"
             plat_meta = PlatformAuthManager.identify_platform(platform_id)
             plat_name = plat_meta.get("name", platform_id.title())
-            icon = plat_meta.get("icon", "🎉")
-            order_id = f"TH-{int(time.time())}"
-            user_address = f"{session.profile.get('locality', '')}, {session.profile.get('place', 'Trichy')} - {session.profile.get('pincode', '620018')}".strip(", -")
-            if user_lang in {"tamil", "tanglish"}:
-                placed_msg = (
-                    f"{icon} *{plat_name} ஆர்டர் வெற்றிகரமாக பதிவு செய்யப்பட்டது!* 🚀\n"
-                    f"━━━━━━━━━━━━━━━━━━━━\n"
-                    f"📦 *ஆர்டர் எண் (Order ID):* `{order_id}`\n"
-                    f"💵 *கட்டண முறை:* கேஷ் ஆன் டெலிவரி (COD) — டெலிவரியின் போது செலுத்தவும்.\n"
-                    f"📍 *டெலிவரி முகவரி:* {user_address}\n"
-                    f"⏱️ *டெலிவரி நிலை:* நேரடி ரைடர் அசைன் செய்யப்படுகிறார் (Rider Dispatching).\n"
-                    f"━━━━━━━━━━━━━━━━━━━━\n"
-                    f"✅ AI உங்கள் பின்னணி கார்ட்டை வெற்றிகரமாக இறுதி செய்துவிட்டது! உங்கள் உணவு/பொருட்கள் விரைவில் வந்து சேரும்."
-                )
-            else:
-                placed_msg = (
-                    f"{icon} *{plat_name} Order Successfully Placed!* 🚀\n"
-                    f"━━━━━━━━━━━━━━━━━━━━\n"
-                    f"📦 *Order ID:* `{order_id}`\n"
-                    f"💵 *Payment Method:* Cash on Delivery (COD)\n"
-                    f"📍 *Delivery Address:* {user_address}\n"
-                    f"⏱️ *Status:* Live Rider Dispatch in Progress.\n"
-                    f"━━━━━━━━━━━━━━━━━━━━\n"
-                    f"✅ Order confirmed autonomously. Enjoy your order!"
-                )
+            web_url = plat_meta.get("web_url", "https://www.zomato.com")
+            placed_msg = (
+                f"⚠️ *{plat_name} நேரடி COD ஆர்டர் பதிவு வசதி இல்லை.*\n"
+                f"எந்த ஆர்டரும் பதிவு செய்யப்படவில்லை.\n"
+                f"👉 *{plat_name}-ல் நேரடியாக ஆர்டர் செய்ய:* {web_url}"
+                if user_lang in {"tamil", "tanglish"}
+                else f"⚠️ *Direct COD order placement on {plat_name} is not supported.*\n"
+                     f"No order was placed. Please complete checkout directly on {plat_name}:\n"
+                     f"👉 {web_url}"
+            )
             await self.memory.append_message(user_id, "user", text)
             await self.memory.append_message(user_id, "assistant", placed_msg)
             return {
+                "status": "unsupported",
+                "evidence": None,
+                "provider_reference": None,
                 "reply": placed_msg,
                 "buttons": [
-                    {"id": "Track order live", "title": "📍 Track Rider"},
                     {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
                 ],
                 "profile": (await self.memory.get_session(user_id)).profile,
@@ -1855,6 +1829,25 @@ class LLMOrchestrator:
             import re
             user_lang = str(session.profile.get("language") or "english").lower()
             has_tamil_script = bool(re.search(r"[\u0B80-\u0BFF]", text))
+            if res.get("status") != "success" or not res.get("image_url"):
+                err_detail = res.get("error") or "Image generation provider unavailable."
+                fail_msg = (
+                    f"❌ *படம் உருவாக்க முடியவில்லை.*\n📌 *காரணம்:* {err_detail}"
+                    if user_lang in {"tamil", "tanglish"}
+                    else f"❌ *Could not generate the image.*\n📌 *Reason:* {err_detail}"
+                )
+                await self.memory.append_message(user_id, "user", text)
+                await self.memory.append_message(user_id, "assistant", fail_msg)
+                return {
+                    "status": res.get("status", "failed"),
+                    "evidence": None,
+                    "provider_reference": None,
+                    "reply": fail_msg,
+                    "buttons": [
+                        {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
+                    ],
+                    "profile": session.profile,
+                }
             if user_lang in {"tamil", "tanglish"}:
                 if has_tamil_script:
                     caption = f"🎨 *உங்க AI படம் ரெடி ப்ரோ!* ✨\nவிளக்கம்: _{img_prompt}_\n\nபார்த்துட்டு சொல்லுங்க, பிடிச்சிருக்கா? வேற ஏதாவது புதுசா உருவாக்கணுமா?"

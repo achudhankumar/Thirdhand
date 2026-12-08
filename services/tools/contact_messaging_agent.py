@@ -1,8 +1,34 @@
 import re
+import time
 import logging
 from typing import Any
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_phone(value: str) -> str:
+    digits = re.sub(r"\D", "", str(value or ""))
+    if len(digits) == 10:
+        return f"91{digits}"
+    return digits
+
+
+def _extract_provider_reference(result: Any) -> str | None:
+    if isinstance(result, str):
+        cleaned = result.strip()
+        return cleaned or None
+    if isinstance(result, dict):
+        messages = result.get("messages")
+        if isinstance(messages, list) and messages:
+            first = messages[0]
+            if isinstance(first, dict) and isinstance(first.get("id"), str) and first["id"].strip():
+                return first["id"].strip()
+        for key in ("provider_reference", "message_id", "id"):
+            val = result.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return None
 
 
 class ContactMessagingAgent:
@@ -140,6 +166,9 @@ class ContactMessagingAgent:
                     f"I will save it and {'provide the direct WhatsApp call link' if is_call else 'deliver your message instantly'}! ✨"
                 )
             return {
+                "status": "pending",
+                "evidence": None,
+                "provider_reference": None,
                 "reply": reply,
                 "buttons": [
                     {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
@@ -176,6 +205,9 @@ class ContactMessagingAgent:
                     f"Tap the link above to start a WhatsApp audio/video call or chat instantly!"
                 )
             return {
+                "status": "success",
+                "evidence": f"wa_link:{call_link}",
+                "provider_reference": call_link,
                 "reply": reply,
                 "buttons": [
                     {"id": f"msg_to_{phone}", "title": f"💬 Message {target_name}"[:20]},
@@ -184,24 +216,149 @@ class ContactMessagingAgent:
                 "profile": session_profile,
             }
         else:
-            # Send message directly via WhatsApp Cloud API
-            dispatch_status = "sent"
-            try:
-                if whatsapp_client:
-                    await whatsapp_client.send_text(
-                        phone,
-                        f"📩 *Message from {user_id} via Thirdhand AI:*\n\n{msg_body}"
+            wa_handoff = f"https://wa.me/{phone}?text={quote(msg_body)}"
+            is_original_sender = _normalize_phone(phone) == _normalize_phone(user_id)
+            last_inbound_ts = session_profile.get("last_inbound_ts")
+            window_open = True
+            if last_inbound_ts is not None:
+                try:
+                    window_open = 0 <= (time.time() - float(last_inbound_ts)) < 86400
+                except (TypeError, ValueError):
+                    window_open = False
+
+            has_consent = bool(session_profile.get("contact_consents", {}).get(phone))
+            approved_template = session_profile.get("approved_template_name")
+
+            if not is_original_sender and not (
+                has_consent
+                and approved_template
+                and whatsapp_client is not None
+                and hasattr(whatsapp_client, "send_template")
+            ):
+                if user_lang in {"tamil", "tanglish"}:
+                    reply = (
+                        f"⚠️ *{target_name}-க்கு நேரடி WhatsApp மெசேஜ் அனுப்பப்படவில்லை.*\n"
+                        f"━━━━━━━━━━━━━━━━━━━━\n"
+                        f"WhatsApp பாதுகாப்பு விதிகளின்படி, மூன்றாம் நபர்களுக்கு நேரடியாக மெசேஜ் அனுப்ப "
+                        f"அங்கீகரிக்கப்பட்ட டெம்ப்ளேட் மற்றும் பெறுநரின் சம்மதம் (consent) தேவை.\n\n"
+                        f"👉 *நீங்களே அனுப்ப:* {wa_handoff}"
                     )
+                else:
+                    reply = (
+                        f"⚠️ *Direct WhatsApp message to {target_name} was not sent.*\n"
+                        f"━━━━━━━━━━━━━━━━━━━━\n"
+                        f"Outbound safeguard only allows free-form replies to the original sender within the 24-hour window, "
+                        f"or approved templates with explicit recipient consent.\n\n"
+                        f"👉 *Send directly via WhatsApp:* {wa_handoff}"
+                    )
+                return {
+                    "status": "unsupported",
+                    "evidence": None,
+                    "provider_reference": None,
+                    "reply": reply,
+                    "buttons": [
+                        {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
+                    ],
+                    "profile": session_profile,
+                }
+
+            if is_original_sender and not window_open:
+                if user_lang in {"tamil", "tanglish"}:
+                    reply = (
+                        f"⚠️ *24-மணி நேர WhatsApp சாளரம் முடிந்துவிட்டது; மெசேஜ் அனுப்பப்படவில்லை.*\n"
+                        f"👉 *தொடர்பு லிங்க்:* {wa_handoff}"
+                    )
+                else:
+                    reply = (
+                        f"⚠️ *WhatsApp 24-hour customer-service window expired; message was not sent.*\n"
+                        f"👉 *Open Chat:* {wa_handoff}"
+                    )
+                return {
+                    "status": "failed",
+                    "evidence": None,
+                    "provider_reference": None,
+                    "reply": reply,
+                    "buttons": [
+                        {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
+                    ],
+                    "profile": session_profile,
+                }
+
+            if whatsapp_client is None:
+                if user_lang in {"tamil", "tanglish"}:
+                    reply = (
+                        f"⚠️ *WhatsApp அனுப்பும் சேவை இணைக்கப்படவில்லை; மெசேஜ் அனுப்பப்படவில்லை.*\n"
+                        f"👉 *நீங்களே அனுப்ப:* {wa_handoff}"
+                    )
+                else:
+                    reply = (
+                        f"⚠️ *WhatsApp delivery client is not configured; message was not sent.*\n"
+                        f"👉 *Open Chat:* {wa_handoff}"
+                    )
+                return {
+                    "status": "failed",
+                    "evidence": None,
+                    "provider_reference": None,
+                    "reply": reply,
+                    "buttons": [
+                        {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
+                    ],
+                    "profile": session_profile,
+                }
+
+            provider_ref: str | None = None
+            send_error: str | None = None
+            try:
+                if not is_original_sender and approved_template and hasattr(whatsapp_client, "send_template"):
+                    send_result = await whatsapp_client.send_template(
+                        phone,
+                        approved_template,
+                        body=msg_body,
+                    )
+                else:
+                    send_result = await whatsapp_client.send_text(
+                        phone,
+                        f"📩 *Message from {user_id} via Thirdhand AI:*\n\n{msg_body}",
+                    )
+                provider_ref = _extract_provider_reference(send_result)
             except Exception as exc:
                 logger.warning("Failed to dispatch WhatsApp message to %s (%s)", phone, exc)
-                dispatch_status = "queued_or_mock"
+                send_error = str(exc)
+
+            if send_error or not provider_ref:
+                reason = send_error or "Provider did not return a verified message ID."
+                if user_lang in {"tamil", "tanglish"}:
+                    reply = (
+                        f"❌ *{target_name}-க்கு மெசேஜ் அனுப்ப முடியவில்லை.*\n"
+                        f"━━━━━━━━━━━━━━━━━━━━\n"
+                        f"📌 *காரணம்:* {reason}\n"
+                        f"👉 *நீங்களே அனுப்ப:* {wa_handoff}"
+                    )
+                else:
+                    reply = (
+                        f"❌ *Failed to send WhatsApp message to {target_name}.*\n"
+                        f"━━━━━━━━━━━━━━━━━━━━\n"
+                        f"📌 *Reason:* {reason}\n"
+                        f"👉 *Open Chat:* {wa_handoff}"
+                    )
+                return {
+                    "status": "failed",
+                    "evidence": None,
+                    "provider_reference": None,
+                    "reply": reply,
+                    "buttons": [
+                        {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},
+                    ],
+                    "profile": session_profile,
+                }
 
             if user_lang in {"tamil", "tanglish"}:
                 reply = (
-                    f"✅ *{target_name}-க்கு மெசேஜ் வெற்றிகரமாக அனுப்பப்பட்டது! (Delivered)*\n"
+                    f"✅ *{target_name}-க்கு மெசேஜ் அனுப்பப்பட்டது!*\n"
                     f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"👤 *பெறுநர்:* {target_name}\n"
                     f"📱 *எண்:* +{phone}\n"
+                    f"🆔 *Message ID:* `{provider_ref}`\n"
                     f"💬 *அனுப்பப்பட்ட மெசேஜ்:*\n"
                     f"_{msg_body}_\n\n"
                     f"🔗 *சாட்டைத் திறக்க:* https://wa.me/{phone}"
@@ -212,11 +369,15 @@ class ContactMessagingAgent:
                     f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"👤 *Recipient:* {target_name}\n"
                     f"📱 *Phone:* +{phone}\n"
+                    f"🆔 *Message ID:* `{provider_ref}`\n"
                     f"💬 *Delivered Text:*\n"
                     f"_{msg_body}_\n\n"
                     f"🔗 *Open Chat:* https://wa.me/{phone}"
                 )
             return {
+                "status": "success",
+                "evidence": f"whatsapp_message_id:{provider_ref}",
+                "provider_reference": provider_ref,
                 "reply": reply,
                 "buttons": [
                     {"id": "btn_clear_chat", "title": "🧹 Clear Chat"},

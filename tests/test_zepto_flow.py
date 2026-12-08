@@ -46,8 +46,9 @@ async def test_zepto_interactive_flow(settings, memory):
     assert "Approval" in res1["reply"]
     assert any(b["id"] == "approve_zepto_order" for b in res1["buttons"])
 
-    # 2. Family Admin Approves
+    # 2. Family Admin Approves -> Honest unsupported handoff (no fake ZEP- order ID)
     res2 = await orchestrator.handle_interactive_turn(user_id, "approve_zepto_order")
-    assert "Confirmed" in res2["reply"]
-    assert "ZEP-" in res2["reply"]
+    assert "Live Order Unsupported" in res2["reply"]
+    assert "ZEP-" not in res2["reply"]
+    assert "Confirmed" not in res2["reply"]
     assert "zeptonow.com" in res2["reply"]

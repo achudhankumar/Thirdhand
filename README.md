@@ -17,26 +17,37 @@ Fixtures are confined to tests. No real integration has been replaced by a fake 
 
 ## Runtime and verification setup
 
-Use Python 3.11 through 3.14. Python 3.10 is rejected because the implementation uses `asyncio.timeout`. Production Docker uses Python 3.12. Runtime requirements and transitive constraints are pinned; test tools are separate.
+Use Python 3.11 through 3.14. Python 3.10 is rejected because the implementation uses `asyncio.timeout`. Production Docker uses Python 3.12. Runtime requirements are pinned in `requirements.txt`; test and lint tools are in `requirements-dev.txt`.
+
+Use **one unified Python virtual environment** at the workspace root (`..\.venv` when your working directory is `thirdhand-ai-agent/`). Do not create a second `.venv` inside `thirdhand-ai-agent/`.
+
+From `thirdhand-ai-agent/` (PowerShell on Windows):
 
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m playwright install --no-shell chromium
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m ruff format --check .
-.\.venv\Scripts\python.exe -m pip check
+# Create the workspace .venv once (if it does not already exist)
+py -3.12 -m venv ..\.venv
+
+# Install runtime and dev/test dependencies
+..\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+..\.venv\Scripts\python.exe -m playwright install --no-shell chromium
+
+# Verify (single canonical test/lint command path)
+..\.venv\Scripts\python.exe -m pytest tests -q
+..\.venv\Scripts\python.exe -m ruff check .
+..\.venv\Scripts\python.exe -m ruff format --check .
+..\.venv\Scripts\python.exe -m pip check
 ```
 
-Install ffmpeg separately and confirm it is on PATH. The browser fixture requires the matching Playwright Chromium install, or `BROWSER_CHANNEL=chrome` with an installed compatible Chrome. Linux can use `python -m playwright install --with-deps --no-shell chromium`. Docker installs ffmpeg/browser prerequisites. Linux/macOS and hosted CI are not certified merely because Windows tests pass.
+On macOS/Linux from `thirdhand-ai-agent/`, use `../.venv/bin/python` instead of `..\.venv\Scripts\python.exe` (and `../.venv/bin/python -m playwright install --with-deps --no-shell chromium`).
+
+Install ffmpeg separately and confirm it is on PATH. The browser fixture requires the matching Playwright Chromium install, or `BROWSER_CHANNEL=chrome` with an installed compatible Chrome. Docker installs ffmpeg/browser prerequisites. Linux/macOS and hosted CI are not certified merely because Windows tests pass.
 
 ## Private local simulator
 
-Run `START_THIRDHAND_WINDOWS.bat`, `./start_thirdhand_mac_linux.sh`, or after installing dependencies:
+Run from `thirdhand-ai-agent/` using the workspace `.venv`:
 
 ```powershell
-.\.venv\Scripts\python.exe run_thirdhand.py --local
+..\.venv\Scripts\python.exe run_thirdhand.py --local
 ```
 
 The launcher creates `.env.development` once with random private session and simulator secrets, explicitly selects development/local storage and binds to `127.0.0.1`. It does not overwrite `.env` or install packages into a system interpreter. Open `http://127.0.0.1:8000/simulator`. Enter the `SIMULATOR_TOKEN` from your private `.env.development` in the password field. Do not paste it into a shared chat, terminal log or source control. It is not embedded in the HTML or printed by the launcher.

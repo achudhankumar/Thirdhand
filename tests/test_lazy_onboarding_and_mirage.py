@@ -52,21 +52,59 @@ async def test_lazy_onboarding_flow(settings, memory):
     assert session.profile["onboarding_step"] == "completed"
 
 @pytest.mark.asyncio
-async def test_mirage_card_and_flux_engine():
+async def test_mirage_card_and_flux_engine(monkeypatch):
     tool = VisualDiagramTool()
     # Test mirage progress card generation
     card = tool.generate_mirage_card("A futuristic flying car", percentage=75)
     assert card["percentage"] == 75
     assert card["image_url"].endswith(".jpg")
 
-    # Test FLUX.1 neural generation (tier 4 or local fallback)
+    # Without configured/reachable providers, generate_ai_art_image must fail honestly
+    import httpx
+
+    class _OfflineClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, *args, **kwargs):
+            raise httpx.ConnectError("offline")
+
+        async def get(self, *args, **kwargs):
+            raise httpx.ConnectError("offline")
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("services.tools.diagram_tool.httpx.AsyncClient", _OfflineClient)
     res = await tool.generate_ai_art_image("A futuristic flying car")
-    assert res["success"] is True
-    assert res["image_url"].startswith("http")
-    assert res["file_size_bytes"] > 0
+    assert res["success"] is False
+    assert res["status"] == "failed"
+    assert res["evidence"] is None
 
 @pytest.mark.asyncio
-async def test_create_image_variations_and_followup(settings, memory):
+async def test_create_image_variations_and_followup(settings, memory, monkeypatch):
+    async def fake_generate_ai_art_image(self, prompt: str, style_hint: str = ""):
+        return {
+            "status": "success",
+            "success": True,
+            "evidence": {"provider": "mock-flux", "image_url": "https://example.com/mock-art.png"},
+            "provider_reference": "mock-flux",
+            "image_url": "https://example.com/mock-art.png",
+            "prompt": prompt,
+            "engine": "mock-flux",
+            "file_size_bytes": 1024,
+        }
+
+    monkeypatch.setattr(VisualDiagramTool, "generate_ai_art_image", fake_generate_ai_art_image)
     service = LLMOrchestrator(
         settings,
         memory,
