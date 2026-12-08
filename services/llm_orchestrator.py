@@ -1433,7 +1433,13 @@ class LLMOrchestrator:
             elif is_nvidia_client:
                 preferred_nv = self.settings.openai_chat_model or "meta/llama-3.3-70b-instruct"
                 candidate_models = [preferred_nv]
-                for fb_nv in ("meta/llama-3.3-70b-instruct", "meta/llama-3.1-70b-instruct"):
+                for fb_nv in (
+                    "meta/llama-3.3-70b-instruct",
+                    "meta/llama-3.1-70b-instruct",
+                    "meta/llama-3.1-8b-instruct",
+                    "qwen/qwen2.5-72b-instruct",
+                    "google/gemma-2-27b-it",
+                ):
                     if fb_nv not in candidate_models:
                         candidate_models.append(fb_nv)
             else:
@@ -1466,7 +1472,7 @@ class LLMOrchestrator:
                         status_code,
                         str(exc)[:200],
                     )
-                    if (is_gemini_client or is_nvidia_client) and status_code in {400, 404, 429, 500, 502, 503, 504}:
+                    if (is_gemini_client or is_nvidia_client) and status_code in {400, 404, 410, 429, 500, 502, 503, 504}:
                         continue
                     break
 
