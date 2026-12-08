@@ -1408,11 +1408,20 @@ class LLMOrchestrator:
         for iteration in range(5):
             result = None
             last_exc: Exception | None = None
+            is_openai_direct = bool(self.settings.openai_api_key.get_secret_value().strip())
             is_gemini_client = (
-                not self.settings.openai_api_key.get_secret_value().strip()
+                not is_openai_direct
                 and bool(
                     getattr(self.settings, "gemini_api_key", None)
                     and self.settings.gemini_api_key.get_secret_value().strip()
+                )
+            )
+            is_nvidia_client = (
+                not is_openai_direct
+                and not is_gemini_client
+                and bool(
+                    getattr(self.settings, "nvidia_api_key", None)
+                    and self.settings.nvidia_api_key.get_secret_value().strip()
                 )
             )
             if is_gemini_client:
@@ -1421,19 +1430,27 @@ class LLMOrchestrator:
                 candidate_models = get_gemini_candidate_models(
                     self.settings.openai_chat_model
                 )
+            elif is_nvidia_client:
+                preferred_nv = self.settings.openai_chat_model or "meta/llama-3.3-70b-instruct"
+                candidate_models = [preferred_nv]
+                for fb_nv in ("meta/llama-3.3-70b-instruct", "meta/llama-3.1-70b-instruct"):
+                    if fb_nv not in candidate_models:
+                        candidate_models.append(fb_nv)
             else:
                 candidate_models = [self.settings.openai_chat_model]
 
             for candidate_model in candidate_models:
                 try:
-                    result = await self.client.chat.completions.create(
-                        model=candidate_model,
-                        messages=messages,
-                        tools=tool_schemas(),
-                        tool_choice="auto",
-                        parallel_tool_calls=False,
-                        max_tokens=1500,
-                    )
+                    create_kwargs: dict[str, Any] = {
+                        "model": candidate_model,
+                        "messages": messages,
+                        "tools": tool_schemas(),
+                        "tool_choice": "auto",
+                        "max_tokens": 1500,
+                    }
+                    if is_openai_direct:
+                        create_kwargs["parallel_tool_calls"] = False
+                    result = await self.client.chat.completions.create(**create_kwargs)
                     if candidate_model != self.settings.openai_chat_model:
                         self.settings.openai_chat_model = candidate_model
                     break
@@ -1449,7 +1466,7 @@ class LLMOrchestrator:
                         status_code,
                         str(exc)[:200],
                     )
-                    if is_gemini_client and status_code in {400, 404, 429, 500, 502, 503, 504}:
+                    if (is_gemini_client or is_nvidia_client) and status_code in {400, 404, 429, 500, 502, 503, 504}:
                         continue
                     break
 
