@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     tavily_api_key: SecretStr = SecretStr("")
     # Hugging Face token for FLUX.1 image generation (free account token).
     hf_token: SecretStr = SecretStr("")
-    gemini_chat_model: str = "gemini-2.5-flash"
+    gemini_chat_model: str = "gemini-3.5-flash-lite"
     nvidia_chat_model: str = "meta/llama-3.3-70b-instruct"
 
     meta_access_token: SecretStr = SecretStr("")

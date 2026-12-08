@@ -26,6 +26,10 @@ THIRDHAND_SYSTEM_PROMPT = SYSTEM_PROMPT
 LLMRouter = LLMOrchestrator
 
 KNOWN_GOOD_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+    "gemini-3-flash",
     "gemini-2.5-flash",
     "gemini-2.0-flash",
     "gemini-2.5-flash-lite",
@@ -35,11 +39,14 @@ KNOWN_GOOD_GEMINI_MODELS: tuple[str, ...] = (
     "gemini-1.5-pro",
 )
 DEFAULT_FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
     "gemini-2.5-flash",
     "gemini-2.0-flash",
 )
 GEMINI_MODEL_PATTERN = re.compile(
-    r"^gemini-(?:1\.5|2\.0|2\.5)-(?:flash|pro)(?:-lite|-exp|-\d{3})?$"
+    r"^gemini-(?:(?:1\.5|2\.0|2\.5|3(?:\.\d+)?)-(?:flash|pro)(?:-lite|-exp|-\d{3})?|flash(?:-lite)?-latest)$"
 )
 
 TRANSIENT_STATUS_CODES: frozenset[int] = frozenset({429, 502, 503, 504})
@@ -74,7 +81,7 @@ def is_valid_gemini_model(model_name: str | None) -> bool:
 
 def resolve_gemini_model(
     configured_model: str | None,
-    fallback: str = "gemini-2.5-flash",
+    fallback: str = "gemini-3.5-flash-lite",
 ) -> str:
     """Return configured_model if valid, otherwise fall back to a known-good model."""
     if is_valid_gemini_model(configured_model):

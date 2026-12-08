@@ -13,7 +13,7 @@ from services.llm_orchestrator import normalize_audio
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 _IMAGE_PROMPTS: dict[str, str] = {
     "ocr": (

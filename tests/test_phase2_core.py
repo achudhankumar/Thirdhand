@@ -350,7 +350,7 @@ async def test_language_detection_multiturn_context_and_ai_down_failure_messages
 async def test_gemini_model_validation_fallback_and_retry_backoff(settings):
     assert is_valid_gemini_model("gemini-2.5-flash") is True
     assert is_valid_gemini_model("invalid-model-xyz") is False
-    assert resolve_gemini_model("invalid-model-xyz") == "gemini-2.5-flash"
+    assert resolve_gemini_model("invalid-model-xyz") == "gemini-3.5-flash-lite"
 
     router_svc = ProviderRouter(settings)
     seen_models: list[str] = []
@@ -379,9 +379,9 @@ async def test_gemini_model_validation_fallback_and_retry_backoff(settings):
         sleep_fn=fake_sleep,
     )
     assert res["status"] == "success"
-    assert res["model"] == "gemini-2.0-flash"
+    assert res["model"] == "gemini-3.5-flash-lite"
     assert seen_models[0] == "gemini-2.5-flash"
-    assert "gemini-2.0-flash" in seen_models
+    assert "gemini-3.5-flash-lite" in seen_models
     assert sleeps == [0.1]
 
     # All providers down -> honest failed result, never fake a reply

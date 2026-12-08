@@ -15,7 +15,7 @@ from services.capabilities import make_action_result
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _NO_TEXT_MARKER = "This PDF has no extractable text."
 _STOPWORDS = frozenset(
     {
